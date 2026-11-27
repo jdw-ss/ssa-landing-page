@@ -154,7 +154,8 @@ SKUS: dict[str, dict] = {
         "paid_features": ["Daily schedule & picks with predicted lines",
                           "Monte Carlo forecast — conference grids with play-in odds",
                           "Team detail sheets",
-                          "Season overview"],
+                          "Season overview",
+                          "Late Game matchup cards for tonight's games"],
     },
     "sport_nhl": {
         "label": "NHL Package",

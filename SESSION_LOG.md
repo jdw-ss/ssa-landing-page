@@ -6,6 +6,37 @@ Write an entry at the end of any non-trivial session (anything that produced com
 
 ---
 
+## 2026-11-27 — NBA onto inplayLABS: registration drafted, map flip held; Late Game joins the NBA paid list
+
+**Agent**: claude-opus-5-5 | **Branch**: `main` | **Commits**: this one | **NOT deployed**
+
+- **Ask**: put the public NBA model on inplayLABS the way NFL/NCAAF went. John's rulings (2026-11-27): NBA only
+  (NHL later, after its own readiness check); same commercial terms as the NFL/NCAAF tools; flip `IPL_TOOL_MAP` only
+  AFTER inplayLABS confirms `ssa-nba-model` on their test lane (the flip is what turns the partner /pricing NBA card to
+  "Available through inplayLABS"); fix the NBA paid-feature list as its own hub deploy.
+- **Readiness (read-only, 2026-11-27)**: nothing to build. `partner.py` has no sport list; `_partner_skus` picks up
+  `sport_nba` from the map; `nba-dashboard-00054-5p4` gates on slug `nba` with the 60s/5s cache, serves the
+  "inplayLABS Member" chip (md5-identical to ncaaf and nfl/elomodel), and `/nba/` is 200 on the apex. Live hub
+  `ssa-landing-00045-pnh` (100%) maps exactly the three tools, already in apex-path form since at least 00042-xzv, so
+  the onboarding doc's "should move" note was stale (fixed). Last 30 days of hub logs: 13 NFL launches (6 members),
+  7 NCAAF (4), 0 CFL. Sweep scheduler ENABLED, last run ok. No inplayLABS correspondence exists in the connected
+  Gmail; the 2026-08-26 registration went through another channel.
+- **Changed**: `api/entitlements.py` `sport_nba.paid_features` gains "Late Game matchup cards for tonight's games"
+  (the NBA shell's sixth Subscribers tab, live since 2026-11-03, was missing; public copy never says "hack").
+  `tests/test_billing_entitlements.py` pins five NBA paid features, one starting "Late Game", none saying "hack".
+  `docs/INPLAYLABS_ONBOARDING.md`: `ssa-nba-model` listed as PENDING; the stale apex note corrected; new "NBA
+  registration addendum" with the block for John to send, the exact `--update-env-vars '^|^…'` flip command, the
+  rollback and the verification list, and the fixture/doc edits that ride the flip.
+- **Verification**: full suite 153 passed, 1 warning (same count as before; the new pins sit in an existing test).
+  Local `/pricing` preview (8085): the NBA card lists the five paid features, Late Game last; buttons still align.
+- **Open**: (1) John sends the registration (description + icon still TBD). (2) On inplayLABS's test-lane
+  confirmation and John's OK: the env flip + the fixture/doc edits listed in the addendum. (3) This commit's Late
+  Game line reaches production only with `./deploy.sh` (John's OK). (4) PROJECT_INDEX's ssa-landing row still says
+  last deploy 00043-sr2; 00045-pnh is live. Update it with the next deploy. (5) `api/partner.py:52` says deploy.sh
+  sanity-checks the IPL keys; it doesn't (they appear only in the bootstrap text). Doc-vs-code drift, not fixed.
+
+---
+
 ## 2026-11-11 — Bootstrap step 2 prints the SSO grant ON THE SHARED SIGNER (it printed a self-grant)
 
 **Agent**: claude-opus-5-5 (side session: fleet rollout of the 2026-11-11 SSO-signer fix) | **Branch**: `main` | **Commits**: this one

@@ -14,10 +14,14 @@ to negotiate and marked TBD. Architecture on our side: ADR-0002.
   - `ssa-nfl-model` — NFL ELO model (public surface `sportsbookscienceanalytics.com/nfl/elomodel/`)
   - `ssa-ncaaf-model` — NCAAF ELO model (`sportsbookscienceanalytics.com/ncaaf`)
   - `ssa-cfl-model` — CFL ELO model (`sportsbookscienceanalytics.com/cfl`)
+  - `ssa-nba-model` — NBA ELO model (`sportsbookscienceanalytics.com/nba/`).
+    **Registration PENDING** (2026-11-27): not yet in the live
+    `IPL_TOOL_MAP`; see "NBA registration addendum" at the end.
 
   (Apex-path form since the cutover; the legacy `<league>.SSA` subdomains
-  301 to these paths since 2026-08-26. The deployed `IPL_TOOL_MAP` dests
-  should move to the apex-path form at the next env update.)
+  301 to these paths since 2026-08-26. The live `IPL_TOOL_MAP` dests have
+  been apex-path form since at least `ssa-landing-00042-xzv` (2026-09-03);
+  re-checked read-only on `00045-pnh`, 2026-11-27.)
 - **Launch URL** (all tools, one endpoint):
   `POST https://sportsbookscienceanalytics.com/partner/inplaylabs/launch`
   (form field `assertion` carrying the signed JWT)
@@ -104,3 +108,70 @@ live endpoints before activation.
   auto-provision isolated `ipltest_*` identities with a 1-day window. Any
   member of your QA team launching from your test lane exercises the full
   path, including a real session on the league site.
+
+---
+
+## NBA registration addendum (2026-11-27) — DRAFT, not yet sent
+
+John's decisions (2026-11-27): NBA only (NHL later, after its own partner
+readiness check); same commercial terms as the NFL/NCAAF tools; flip our
+`IPL_TOOL_MAP` only AFTER inplayLABS confirms `ssa-nba-model` is registered on
+their test lane. The flip is what makes partner sessions' /pricing NBA card
+read "Available through inplayLABS", so it should not precede their listing.
+
+Our side was verified ready (read-only, 2026-11-27): `/nba/` serves 200 on the
+apex (bare `/nba` 301s to it), `nba-dashboard-00054-5p4` gates on slug `nba`
+with the 60s hit / 5s miss cache, the served `account.js` carries the
+"inplayLABS Member" chip (md5-identical to the ncaaf and nfl/elomodel copies),
+`internal.nba` refuses email-less partner sessions, and the hub needs no code
+change: `partner.py` has no sport list and `_partner_skus` picks up
+`sport_nba` from the map.
+
+**Block to send** (through the same channel as the 2026-08-26 registration;
+that thread is not in the connected Gmail):
+
+> Sportsbook Science Analytics is adding an NBA tool alongside
+> `ssa-nfl-model`, `ssa-ncaaf-model` and `ssa-cfl-model`. Please register it
+> on your test lane first and let us know when it's there; we switch it on
+> our side the same day.
+>
+> - Tool ID: `ssa-nba-model`
+> - Display name: Sportsbook Science Analytics — NBA Model
+> - Description: _TBD (John)_
+> - Icon: _TBD (John)_
+> - Price / interval / trial / cancellation / revenue split: same as our
+>   NFL and NCAAF tools
+> - Assertion contract, unchanged: aud = tool_id = `ssa-nba-model`,
+>   entitlement = `data_tool:ssa-nba-model`, single-use jti, exp ≤ 120s
+>   (we reject any iat→exp span over 300s)
+> - Launch URLs, unchanged for every tool:
+>   `POST https://sportsbookscienceanalytics.com/partner/inplaylabs/launch`
+>   and `.../launch-test` (form field `assertion`)
+> - Members land on `https://sportsbookscienceanalytics.com/nba/`; the
+>   destination is our configuration, never the request.
+> - Unchanged: issuers and JWKS on both lanes, origin allowlist, opaque
+>   `sub` only, support and incident contacts. No test account needed:
+>   test-lane assertions auto-provision isolated `ipltest_*` identities with
+>   a 1-day window.
+> - Until we switch it on, a `ssa-nba-model` assertion gets a 403 (audience
+>   not configured). That is expected, not a signer problem.
+
+**Our switch-on** (after their test-lane confirmation, with John's OK): an
+env-only revision, `--update-env-vars` with the `^|^` delimiter (the JSON
+contains commas; never `--set-env-vars`, which wipes the service's other env
+vars). The value replaces the whole map, so it restates the three live tools
+exactly. Re-describe the service first and rebuild from the live value if it
+has drifted:
+
+```bash
+gcloud run services update ssa-landing --region=us-east1 --project=golf-data-projects --update-env-vars='^|^IPL_TOOL_MAP={"ssa-nfl-model":{"slug":"nfl","dest":"https://sportsbookscienceanalytics.com/nfl/elomodel/"},"ssa-ncaaf-model":{"slug":"ncaaf","dest":"https://sportsbookscienceanalytics.com/ncaaf/"},"ssa-cfl-model":{"slug":"cfl","dest":"https://sportsbookscienceanalytics.com/cfl/"},"ssa-nba-model":{"slug":"nba","dest":"https://sportsbookscienceanalytics.com/nba/"}}'
+```
+
+Rollback is the same command with the three-tool value. Verify: the new
+revision at 100%, `IPL_TOOL_MAP` parses to four keys, the env-name list
+unchanged otherwise, empty POSTs to `/launch` and `/launch-test` still 422,
+and the first `ipl launch ok: tool=ssa-nba-model` line in the hub logs. In
+the same pass: add `ssa-nba-model` to `tests/test_partner_billing_guard.py`'s
+`TOOL_MAP` / `IPL_SKUS` and move "NBA Package" from its not-available list to
+available, update this doc (drop PENDING) and the hub `CLAUDE.md` Partner
+view, and add `ssa-nba-model` to the `ssa-landing-partner` launch config.

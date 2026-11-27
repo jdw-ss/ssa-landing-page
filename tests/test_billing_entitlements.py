@@ -572,6 +572,12 @@ def test_catalog_carries_a_feature_list_for_every_sku():
     # under John's go on the sale; add it when the keynumbers module ships).
     assert items["sport_nba"]["free_features"] == ["Power rankings"]
     assert items["sport_nhl"]["free_features"] == ["Power rankings"]
+    # The NBA shell's sixth Subscribers tab, Late Game (live since 2026-11-03),
+    # was missing from the paid list until 2026-11-27. Public copy: never "hack".
+    nba_paid = items["sport_nba"]["paid_features"]
+    assert len(nba_paid) == 5
+    assert any(f.startswith("Late Game") for f in nba_paid)
+    assert not any("hack" in f.lower() for f in nba_paid)
     assert items["bundle_football"]["free_features"] == []
     assert items["all_access"]["free_features"] == []
 

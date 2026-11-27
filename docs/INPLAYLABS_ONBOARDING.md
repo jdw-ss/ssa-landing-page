@@ -138,7 +138,7 @@ that thread is not in the connected Gmail):
 > - Tool ID: `ssa-nba-model`
 > - Display name: Sportsbook Science Analytics — NBA Model
 > - Description: _TBD (John)_
-> - Icon: _TBD (John)_
+> - Icon: attached (`docs/inplaylabs/ssa-nba-model-icon-512.png`)
 > - Price / interval / trial / cancellation / revenue split: same as our
 >   NFL and NCAAF tools
 > - Assertion contract, unchanged: aud = tool_id = `ssa-nba-model`,
@@ -155,6 +155,13 @@ that thread is not in the connected Gmail):
 >   a 1-day window.
 > - Until we switch it on, a `ssa-nba-model` assertion gets a 403 (audience
 >   not configured). That is expected, not a signer problem.
+
+**Icon files** (exported 2026-11-27, in `docs/inplaylabs/`): the `/nba/`
+favicon (`nba-dashboard/static/public.html:50`, "NBA" in `--accent` #58a6ff on
+`--bg` #0b0f16, rx 12 on 64) rendered by headless Chrome with Inter 800 from
+Google Fonts. `ssa-nba-model-icon-512.png` and `-1024.png` keep the rounded
+corners on a transparent background; `-512-square.png` is full-bleed for a
+listing that applies its own corner mask. Colours checked pixel-exact.
 
 **Our switch-on** (after their test-lane confirmation, with John's OK): an
 env-only revision, `--update-env-vars` with the `^|^` delimiter (the JSON

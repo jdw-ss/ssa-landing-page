@@ -37,7 +37,8 @@ Write an entry at the end of any non-trivial session (anything that produced com
   rollback and the verification list, and the fixture/doc edits that ride the flip.
 - **Verification**: full suite 153 passed, 1 warning (same count as before; the new pins sit in an existing test).
   Local `/pricing` preview (8085): the NBA card lists the five paid features, Late Game last; buttons still align.
-- **Open**: (1) John sends the registration (description + icon still TBD). (2) On inplayLABS's test-lane
+- **Open**: (1) John sends the registration (description drafted for him; icon exported 2026-11-27 to
+  `docs/inplaylabs/ssa-nba-model-icon-{512,1024,512-square}.png` from the `/nba/` favicon, Inter 800). (2) On inplayLABS's test-lane
   confirmation and John's OK: the env flip + the fixture/doc edits listed in the addendum. (3) ~~Late Game line
   needs `./deploy.sh`~~ DONE, `00046-f6b`. (4) ~~PROJECT_INDEX's ssa-landing row said last deploy 00043-sr2~~
   updated to `00046-f6b` with this stamp. (5) `api/partner.py:52` says deploy.sh

@@ -6,9 +6,17 @@ Write an entry at the end of any non-trivial session (anything that produced com
 
 ---
 
-## 2026-11-27 — NBA onto inplayLABS: registration drafted, map flip held; Late Game joins the NBA paid list
+## 2026-11-27 — NBA onto inplayLABS: registration drafted, map flip held; Late Game joins the NBA paid list — DEPLOYED `ssa-landing-00046-f6b`
 
-**Agent**: claude-opus-5-5 | **Branch**: `main` | **Commits**: this one | **NOT deployed**
+**Agent**: claude-opus-5-5 | **Branch**: `main` | **Commits**: `920e321`, this one (stamp) | **Deployed** `ssa-landing-00046-f6b` (John: "Deploy it")
+
+- **Deploy (2026-11-27)**: `./deploy.sh` from a clean `main` at `920e321`; image `sha256:1b816694…`, 100% traffic,
+  apex + www + `/api/health` 200, sweep scheduler left as-is. The only served-code change since `00045-pnh`
+  (`7ec9b27`/`f37c258`) was the `entitlements.py` line. Checked against a pre-deploy describe snapshot: the 31 env
+  names, the 3 secret refs and the 3-tool `IPL_TOOL_MAP` are all unchanged. Live `/api/billing/catalog` `sport_nba`
+  lists the five paid features, `partner_skus` `[]` signed out, empty POSTs to `/launch` and `/launch-test` still 422,
+  and the live `/pricing` NBA card shows the Late Game line. Rollback: `gcloud run services update-traffic
+  ssa-landing --to-revisions=ssa-landing-00045-pnh=100 --region=us-east1 --project=golf-data-projects`.
 
 - **Ask**: put the public NBA model on inplayLABS the way NFL/NCAAF went. John's rulings (2026-11-27): NBA only
   (NHL later, after its own readiness check); same commercial terms as the NFL/NCAAF tools; flip `IPL_TOOL_MAP` only
@@ -30,9 +38,9 @@ Write an entry at the end of any non-trivial session (anything that produced com
 - **Verification**: full suite 153 passed, 1 warning (same count as before; the new pins sit in an existing test).
   Local `/pricing` preview (8085): the NBA card lists the five paid features, Late Game last; buttons still align.
 - **Open**: (1) John sends the registration (description + icon still TBD). (2) On inplayLABS's test-lane
-  confirmation and John's OK: the env flip + the fixture/doc edits listed in the addendum. (3) This commit's Late
-  Game line reaches production only with `./deploy.sh` (John's OK). (4) PROJECT_INDEX's ssa-landing row still says
-  last deploy 00043-sr2; 00045-pnh is live. Update it with the next deploy. (5) `api/partner.py:52` says deploy.sh
+  confirmation and John's OK: the env flip + the fixture/doc edits listed in the addendum. (3) ~~Late Game line
+  needs `./deploy.sh`~~ DONE, `00046-f6b`. (4) ~~PROJECT_INDEX's ssa-landing row said last deploy 00043-sr2~~
+  updated to `00046-f6b` with this stamp. (5) `api/partner.py:52` says deploy.sh
   sanity-checks the IPL keys; it doesn't (they appear only in the bootstrap text). Doc-vs-code drift, not fixed.
 
 ---

@@ -21,7 +21,8 @@ months) sell since 2026-10-14 (rev `ssa-landing-00045-pnh`; the live bootstrap
 minted products `prod_VRP7H1DhV3DmZB` / `prod_VRP75FD5WYBJP0` with lookup keys
 `sport_nba_*` / `sport_nhl_*`, the four `STRIPE_PRICE_SPORT_N{BA,HL}[_6MO]` envs
 went on the service as rev 00044 before the code deploy); Soccer is the only
-coming-soon league. All-Access stayed at
+coming-soon league. **Live revision**: `ssa-landing-00046-f6b` (2026-11-27,
+`920e321`: the NBA paid list gains Late Game; env carried over unchanged). All-Access stayed at
 $299.99 (John: no increase, nobody migrated), which makes it half the six-sport
 sum — the chip reads "Save 50% + future sports".
 The "Pricing announced at launch" string in `pricing.html` is `planCard`'s

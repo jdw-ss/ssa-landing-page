@@ -29,7 +29,6 @@ import hashlib
 import logging
 import os
 import posixpath
-import secrets
 from datetime import timedelta
 from pathlib import Path
 from typing import Optional
@@ -321,17 +320,31 @@ async def inplaylabs_launch_test(assertion: str = Form(...)):
 
 @app.post("/partner/inplaylabs/sweep")
 async def inplaylabs_sweep(request: Request):
-    """Cloud Scheduler prunes lapsed partner entitlements + jti docs. Guarded
-    by a shared secret header; constant-time compare, 404 when unset so the
-    route is invisible until configured."""
+    """Cloud Scheduler prunes lapsed partner entitlements + jti docs, daily.
+    The caller proves itself with a Google-signed OIDC ID token for the
+    dedicated invoker service account (partner.verify_sweep_caller), so no
+    secret lives in the scheduler job (2026-11-30; it used to send a shared
+    secret in an x-ipl-sweep-token header, readable by anyone with
+    cloudscheduler.viewer on the project). 404 while IPL_SWEEP_AUDIENCE or
+    IPL_SWEEP_INVOKER is unset, so the route is invisible until configured;
+    401 for no or a bad token, 403 for another principal's token."""
     from api import partner
 
-    expected = os.environ.get("IPL_SWEEP_TOKEN", "")
-    if not expected:
+    config = partner.sweep_auth_config()
+    if config is None:
         raise HTTPException(404, "Not configured")
-    supplied = request.headers.get("x-ipl-sweep-token", "")
-    if not secrets.compare_digest(supplied.encode(), expected.encode()):
-        raise HTTPException(403, "Forbidden")
+    audience, invoker = config
+    try:
+        # Off the event loop: verification fetches Google's certs over HTTPS.
+        await asyncio.to_thread(
+            partner.verify_sweep_caller, request.headers.get("authorization", ""),
+            audience=audience, invoker=invoker)
+    except partner.SweepAuthError as exc:
+        logger.warning("ipl sweep refused (%d): %s", exc.status, exc.reason)
+        if exc.status == 401:
+            raise HTTPException(401, "Unauthorized",
+                                headers={"WWW-Authenticate": "Bearer"}) from None
+        raise HTTPException(403, "Forbidden") from None
     return await asyncio.to_thread(partner.sweep)
 
 

@@ -6,9 +6,9 @@ Write an entry at the end of any non-trivial session (anything that produced com
 
 ---
 
-## 2026-11-30 — Audit tail: raw `.html` paths 301 to their routes, a no-JS note on /signin, Terms/Privacy scope names the apex paths — NOT deployed
+## 2026-11-30 — Audit tail: raw `.html` paths 301 to their routes, a no-JS note on /signin, Terms/Privacy scope names the apex paths; the inplayLABS sweep moves to Cloud Scheduler OIDC — NOT deployed
 
-**Agent**: claude-opus-5-5 (backlog builder) | **Branch**: `backlog-2026-11-30` (worktree, not merged) | **Commits**: this one | **Not deployed**
+**Agent**: claude-opus-5-5 (backlog builder, then the fix pass) | **Branch**: `backlog-2026-11-30` (worktree, not merged) | **Commits**: `d7f57a5` (audit tail), the sweep OIDC commit (fix pass) | **Not deployed**
 
 - **Ask**: workspace `ideas.md` short-list item 10, the 2026-09-02 UX-audit tail (John 2026-11-30: "Go ahead and do
   them"). This repo's share is three low-severity apex items, plus E36's "hub EPL-card pipeline-freshness pill" only
@@ -43,6 +43,61 @@ Write an entry at the end of any non-trivial session (anything that produced com
   `/404.html` returns 404.
 - **Open**: deploy on John's go (`./deploy.sh`). Afterwards check that `/pricing.html` returns 301 to `/pricing` and
   `/static/signin.html` returns 301 to `/signin` on the apex.
+
+**Fix pass, same day: the inplayLABS sweep moves to Cloud Scheduler OIDC** (John: "Move sweep to OIDC first", then
+the pipeline auditor's C13 deploy). Why: `ipl-entitlement-sweep` sent the `ipl-sweep-token` secret in a plaintext
+`x-ipl-sweep-token` header, and `roles/cloudscheduler.viewer` on `golf-data-projects`, which C13 needs (Cloud
+Scheduler has no per-job IAM), shows every job's headers.
+
+- **App**: `api/partner.py` gains `sweep_auth_config`, `verify_sweep_caller` and `SweepAuthError`; the route
+  (`api/app.py`) accepts only `Authorization: Bearer <Google-signed ID token>`: google-auth `verify_oauth2_token`
+  (Google's OAuth2 certs, 30 s skew), then its own issuer, audience (`IPL_SWEEP_AUDIENCE`), email
+  (`IPL_SWEEP_INVOKER`) and `email_verified is True` checks. 401 / 403 otherwise (the log names the reason, never the
+  token), 404 while either env var is unset. The `x-ipl-sweep-token` path and `import secrets` are gone.
+  `requirements.txt` pins `google-auth>=2.49.1` directly (the PyJWT precedent). The partner.py config docstring no
+  longer claims deploy.sh sanity-checks the IPL keys (the 2026-11-27 open item 5).
+- **deploy.sh**: creates `ipl-sweep-invoker@golf-data-projects` if missing (no role) before the build. The deploy
+  adds `--update-env-vars=IPL_SWEEP_AUDIENCE=…,IPL_SWEEP_INVOKER=…` and `--remove-secrets=IPL_SWEEP_TOKEN`. The
+  scheduler block is no longer gated on the secret and never reads it: it updates an existing job with
+  `--oidc-service-account-email` / `--oidc-token-audience` / `--clear-headers` (cadence untouched) or creates one
+  with the same OIDC flags, then reads the job back and exits 1 on a leftover header (presence only) or a wrong OIDC
+  account / audience. `--clear-headers`, not `--remove-headers`: gcloud 587's update hook raises TypeError on
+  `--remove-headers` alone (reproduced on the hook function locally, no API call). The old create line's `&& echo`
+  also hid a failed create from `set -e`; it is two statements now.
+- **Read-only live facts (2026-11-30)**: the job is ENABLED, `20 4 * * *` America/New_York, header NAMES `User-Agent`
+  and `x-ipl-sweep-token`, no auth token, last attempt 09:20Z ok. `ssa-landing-00046-f6b` binds `IPL_SWEEP_TOKEN`
+  from `ipl-sweep-token:latest` (28 literal env names, 3 secret refs). The Cloud Scheduler service agent
+  `service-414719400214@gcp-sa-cloudscheduler.iam.gserviceaccount.com` holds `roles/cloudscheduler.serviceAgent`,
+  which carries `iam.serviceAccounts.getOpenIdToken`, so minting needs no new grant. `ipl-sweep-invoker` does not
+  exist yet.
+- **Tests**: new `tests/test_partner_sweep_auth.py` (32) runs google-auth's real verification against a local RSA key
+  that a fake transport serves as Google's certs (no network): both issuer spellings sweep; a wrong or missing
+  audience or issuer, an expired or future-dated token, another key, an unknown kid and an HS256 token are 401;
+  another account, no email and `email_verified` false / missing / "true" are 403; no or non-Bearer tokens, the
+  retired header and a cert-fetch failure are 401; either var unset is 404; the log never carries the token; with
+  the verification stubbed, the route's own issuer and audience checks. `tests/test_deploy_script.py` (+13) runs
+  deploy.sh against a fake gcloud + curl: the update and create commands exactly; no secret read, header flag or IAM
+  binding on any path; the deploy's env and `--remove-secrets`; the invoker created before the deploy, and a failed
+  create stopping it; a leftover header (value never printed) and a wrong OIDC read-back failing it.
+  `test_routes_registered_and_fail_closed` now expects 404 for the retired secret and 401 once configured.
+- **Docstring fix**: `test_raw_shell_guard_holds_under_every_spelling` overstated `./` and `../`. With
+  `posixpath.normpath` deleted, TestClient sent both as `/static/signin.html` and they still got 301 (5 of 7 failed,
+  2 passed). They now go straight into the ASGI app (`_asgi_get`), and all 7 fail without normpath.
+- **Revert-fails**: 20 mutations, each killed, each file restored byte for byte (scratch harness): the route at HEAD
+  (33 failed); the email check, `email_verified` truthy or dropped, the own issuer check, the own audience check,
+  both audience layers, the catch narrowed to ValueError, not dormant, every 401 answered 403, the scheme check;
+  deploy.sh at HEAD (13 failed), no `--clear-headers`, no header read-back, no OIDC read-back, the secret left
+  bound, no invoker create, the update without OIDC flags; normpath dropped (7 failed).
+- **Near miss, fixed before commit**: the first version of the updated `test_routes_registered_and_fail_closed` sent
+  the matching retired secret without stubbing `partner.sweep`, so in the route-at-HEAD mutation it called the real
+  Firestore sweep. It could not authenticate (ADC dead, and HTTP(S) on a dead proxy for that run); the client
+  retried for 291 s and failed. The test now stubs `partner.sweep` and asserts it never ran; a scratch tripwire
+  (a Firestore client or a non-loopback connect raises) read 0 hits on the full suite and on that mutation.
+- **Suite**: 235 passed (190 before; +32, +13), also with HTTP(S) on a dead proxy and under the tripwire.
+  `scripts/sso-signer-check.sh`: PASS on the main checkouts and, via `SSA_WORKSPACE`, on this worktree.
+- **Open**: deploy on John's go, BEFORE the pipeline auditor's (its pre-check refuses otherwise). Then the job shows
+  `oidcToken` and no header, and the next 04:20 ET run returns 200. Deleting the `ipl-sweep-token` secret is John's
+  call (nothing reads it once this is deployed).
 
 ---
 

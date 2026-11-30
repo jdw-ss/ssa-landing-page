@@ -4,7 +4,8 @@
 # Builds + pushes image to us-east1 Artifact Registry, deploys to us-east1.
 # IMPORTANT: --region=us-east1 must be explicit. See ANALYTICS_PROJECT_GUIDELINES.md.
 #
-#   ./deploy.sh            — deploy + validate + health check
+#   ./deploy.sh            — deploy + validate + the inplayLABS sweep scheduler
+#                            (OIDC, read back fail-loud) + health check
 #   ./deploy.sh bootstrap  — PRINT the one-time setup steps for the paywall
 #                            (Firestore, IAM, Firebase domains, Stripe). Nothing
 #                            is executed; run the steps deliberately.
@@ -15,6 +16,16 @@ PROJECT=golf-data-projects
 REGION=us-east1
 SERVICE=ssa-landing
 AUTH_PROJECT=ssa-auth-71d16
+# inplayLABS partner sweep (ADR-0002). Since 2026-11-30 Cloud Scheduler calls
+# it with a Google-signed OIDC ID token minted AS SWEEP_INVOKER, an account
+# that holds no role, for the audience SWEEP_AUDIENCE (the sweep URL). The app
+# reads both from the env this script sets on the same deploy, so the token
+# and the check cannot drift. No secret lives in the scheduler job.
+SWEEP_JOB=ipl-entitlement-sweep
+SWEEP_URI="https://sportsbookscienceanalytics.com/partner/inplaylabs/sweep"
+SWEEP_AUDIENCE="${SWEEP_URI}"
+SWEEP_INVOKER_NAME=ipl-sweep-invoker
+SWEEP_INVOKER="${SWEEP_INVOKER_NAME}@${PROJECT}.iam.gserviceaccount.com"
 
 if [[ "${1:-}" == "bootstrap" ]]; then
   cat <<'EOF'
@@ -89,7 +100,8 @@ if [[ "${1:-}" == "bootstrap" ]]; then
           python3 -m scripts.stripe_bootstrap_live
    c. Bind both secrets and set the env lines the script printed (16×
       STRIPE_PRICE_* + STRIPE_PORTAL_CONFIG \
-    IPL_JWKS_URL IPL_ISSUER IPL_TOOL_MAP IPL_SWEEP_TOKEN):
+    IPL_JWKS_URL IPL_ISSUER IPL_TOOL_MAP; ./deploy.sh sets the sweep's own
+    IPL_SWEEP_AUDIENCE + IPL_SWEEP_INVOKER on every deploy):
       ⚠ --update-env-vars here too (see step 4) or this WIPES the Firebase vars.
       gcloud run services update ssa-landing --region=us-east1 --project=golf-data-projects \
         --set-secrets=STRIPE_SECRET_KEY=stripe-secret-key:latest,STRIPE_WEBHOOK_SECRET=stripe-webhook-secret:latest \
@@ -108,11 +120,34 @@ EOF
   exit 0
 fi
 
+echo "── inplayLABS sweep invoker ${SWEEP_INVOKER} (OIDC identity, no roles) ──"
+# Cloud Scheduler mints the sweep's ID token AS this account: its service
+# agent holds roles/cloudscheduler.serviceAgent on the project, which carries
+# iam.serviceAccounts.getOpenIdToken (checked 2026-11-30). The account needs
+# no role of its own and this script grants it none; the app only checks the
+# token's email. Created before the deploy, so a missing permission stops the
+# script before a revision that refuses the old shared secret goes live.
+if gcloud iam service-accounts describe "${SWEEP_INVOKER}" --project="${PROJECT}" >/dev/null 2>&1; then
+  echo "  ✓ exists"
+else
+  gcloud iam service-accounts create "${SWEEP_INVOKER_NAME}" --project="${PROJECT}" \
+    --display-name="inplayLABS sweep invoker (OIDC identity for ${SWEEP_JOB}; no roles)"
+  echo "  ✓ created"
+fi
+
+echo
 echo "── Deploying ${SERVICE} from source to ${REGION} ──"
+# --update-env-vars, NEVER --set-env-vars (bootstrap step 4): the sweep's
+# audience and invoker join the existing env. --remove-secrets drops the
+# retired IPL_SWEEP_TOKEN binding (a no-op once it is gone). The Secret
+# Manager secret ipl-sweep-token itself is left in place: deleting it is
+# John's call.
 gcloud run deploy "${SERVICE}" \
   --source=. \
   --region="${REGION}" \
   --project="${PROJECT}" \
+  --update-env-vars="IPL_SWEEP_AUDIENCE=${SWEEP_AUDIENCE},IPL_SWEEP_INVOKER=${SWEEP_INVOKER}" \
+  --remove-secrets=IPL_SWEEP_TOKEN \
   --quiet
 
 echo
@@ -154,29 +189,62 @@ for key in FIREBASE_API_KEY FIREBASE_PROJECT_ID FIREBASE_AUTH_DOMAIN FIREBASE_AP
 done
 
 echo
-echo ""
-echo "── Ensure the inplayLABS sweep scheduler (ADR-0002) ──"
+echo "── Ensure the inplayLABS sweep scheduler (ADR-0002): OIDC, no secret ──"
 # Prunes lapsed partner entitlements daily. Describe-else-create so a
 # hand-tuned cadence survives deploys (portfolio rule since the CFL
-# scheduler was found living only in the console, 2026-08-25). Skipped
-# entirely until the ipl-sweep-token secret exists — the bridge is dormant
-# without its env config anyway, and an early scheduler would just 404.
-if gcloud secrets describe ipl-sweep-token --project="${PROJECT}" >/dev/null 2>&1; then
-  if gcloud scheduler jobs describe ipl-entitlement-sweep --location="${REGION}" --project="${PROJECT}" >/dev/null 2>&1; then
-    echo "  ✓ sweep scheduler exists (leaving cadence as-is)"
-  else
-    SWEEP_TOKEN="$(gcloud secrets versions access latest --secret=ipl-sweep-token --project="${PROJECT}")"
-    gcloud scheduler jobs create http ipl-entitlement-sweep \
-      --location="${REGION}" --project="${PROJECT}" \
-      --schedule="20 4 * * *" --time-zone="America/New_York" \
-      --uri="https://sportsbookscienceanalytics.com/partner/inplaylabs/sweep" \
-      --http-method=POST \
-      --headers="x-ipl-sweep-token=${SWEEP_TOKEN}" \
-      && echo "  ✓ sweep scheduler created (daily 4:20 AM ET)"
-  fi
+# scheduler was found living only in the console, 2026-08-25): the update
+# sets only the auth token and the headers. Until 2026-11-30 the job sent the
+# ipl-sweep-token secret in a plaintext x-ipl-sweep-token header, and
+# cloudscheduler.viewer on this project shows every job's headers to every
+# holder (the pipeline auditor's C13 grant, ssa-pipeline-audit ADR-0008).
+# --clear-headers, not --remove-headers=x-ipl-sweep-token: in gcloud 587 the
+# update hook crashes on --remove-headers alone (TypeError on a None dict,
+# before any API call). The job's only other header, User-Agent, is Cloud
+# Scheduler's own and is sent regardless.
+if gcloud scheduler jobs describe "${SWEEP_JOB}" --location="${REGION}" --project="${PROJECT}" >/dev/null 2>&1; then
+  gcloud scheduler jobs update http "${SWEEP_JOB}" \
+    --location="${REGION}" --project="${PROJECT}" \
+    --oidc-service-account-email="${SWEEP_INVOKER}" \
+    --oidc-token-audience="${SWEEP_AUDIENCE}" \
+    --clear-headers \
+    --quiet
+  echo "  ✓ sweep scheduler updated: OIDC, headers cleared (cadence left as-is)"
 else
-  echo "  – ipl-sweep-token secret absent; sweep scheduler skipped (bridge dormant)"
+  gcloud scheduler jobs create http "${SWEEP_JOB}" \
+    --location="${REGION}" --project="${PROJECT}" \
+    --schedule="20 4 * * *" --time-zone="America/New_York" \
+    --uri="${SWEEP_URI}" \
+    --http-method=POST \
+    --oidc-service-account-email="${SWEEP_INVOKER}" \
+    --oidc-token-audience="${SWEEP_AUDIENCE}" \
+    --quiet
+  echo "  ✓ sweep scheduler created (daily 4:20 AM ET, OIDC)"
 fi
+# Read it back, fail-loud. Header presence only: never print a header value.
+# ssa-pipeline-audit's deploy.sh refuses its cloudscheduler.viewer grant while
+# that header is on the job, so this repo deploys first.
+if ! SWEEP_HEADERS="$(gcloud scheduler jobs describe "${SWEEP_JOB}" --location="${REGION}" \
+    --project="${PROJECT}" --format='json(httpTarget.headers)')"; then
+  echo "ERROR: could not read ${SWEEP_JOB} back."
+  exit 1
+fi
+if grep -qi '"x-ipl-sweep-token"' <<< "${SWEEP_HEADERS}"; then
+  echo "ERROR: ${SWEEP_JOB} still carries an x-ipl-sweep-token header (value not shown). Clear it:"
+  echo "  gcloud scheduler jobs update http ${SWEEP_JOB} --location=${REGION} --project=${PROJECT} --clear-headers"
+  exit 1
+fi
+if ! SWEEP_OIDC="$(gcloud scheduler jobs describe "${SWEEP_JOB}" --location="${REGION}" --project="${PROJECT}" \
+    --format='value(httpTarget.oidcToken.serviceAccountEmail,httpTarget.oidcToken.audience)')"; then
+  echo "ERROR: could not read ${SWEEP_JOB}'s auth token back."
+  exit 1
+fi
+if [[ "${SWEEP_OIDC}" != "${SWEEP_INVOKER}"$'\t'"${SWEEP_AUDIENCE}" ]]; then
+  echo "ERROR: ${SWEEP_JOB} does not send an OIDC token as ${SWEEP_INVOKER} for ${SWEEP_AUDIENCE}"
+  echo "       (it reads: '${SWEEP_OIDC//$'\t'/ | }'). The sweep route would refuse every run."
+  exit 1
+fi
+echo "  ✓ ${SWEEP_JOB}: OIDC as ${SWEEP_INVOKER}, audience ${SWEEP_AUDIENCE}, no x-ipl-sweep-token header"
+echo
 
 echo "── Health check (apex + www + API) ──"
 # -L: www 301s to the apex by design (SEO canonical host, 2026-08-13) — follow

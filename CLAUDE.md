@@ -122,8 +122,8 @@ cd '/Users/johnwilson/Claude Projects/ssa-landing-page' && \
   python3 -m uvicorn api.app:app --reload --host 127.0.0.1 --port 8085
 ```
 
-**Tests**: `FIREBASE_PROJECT_ID=ssa-auth-71d16 python3.13 -m pytest -q` (190 on
-2026-11-30; the node-based `tests/js/*` run inside pytest). The value is
+**Tests**: `FIREBASE_PROJECT_ID=ssa-auth-71d16 python3.13 -m pytest -q` (235 on
+2026-11-30 after the sweep's OIDC switch; the node-based `tests/js/*` run inside pytest). The value is
 public (`api/app.py` defaults the auth proxy host to it). Without it in the environment,
 `test_partner_launch.py::test_routes_registered_and_fail_closed` fails with a
 500, because the launch route initializes firebase_admin before it verifies
@@ -162,7 +162,13 @@ detail.
 
 ## Schedules
 
-None.
+| Job | Cadence | Target | Auth |
+|-----|---------|--------|------|
+| `ipl-entitlement-sweep` (us-east1, `golf-data-projects`) | daily 04:20 America/New_York (`20 4 * * *`) | `POST https://sportsbookscienceanalytics.com/partner/inplaylabs/sweep` | Google-signed OIDC ID token as `ipl-sweep-invoker@golf-data-projects.iam.gserviceaccount.com` (no roles), audience = that URL. Built 2026-11-30, NOT deployed: the live job still sends the `x-ipl-sweep-token` shared-secret header until the next `./deploy.sh` |
+
+Created by `./deploy.sh` (describe-else-create, so a hand-tuned cadence survives deploys; the
+update path sets only the auth token and clears the headers). This section read "None" from
+2026-08-26, when the job first went live, until 2026-11-30.
 
 ## External connections
 
@@ -177,6 +183,9 @@ None.
   exact strings in `docs/INPLAYLABS_ONBOARDING.md`.
   Partner members are synthetic `ipl_*` Firebase uids with time-boxed
   entitlements (`source: inplaylabs`, 7-day window) — see the gotcha.
+  `/sweep` is not theirs: only our own Cloud Scheduler job calls it (see
+  Schedules), and since 2026-11-30 it verifies Google's OIDC token, fetching
+  Google's OAuth2 certs (`www.googleapis.com/oauth2/v1/certs`) per call.
 - **Firebase Auth** (`ssa-auth-71d16`) — id-token verify, session-cookie
   mint/verify, custom-token exchange; `/__/auth/*` + `/__/firebase/*`
   reverse-proxy to `ssa-auth-71d16.firebaseapp.com`
@@ -186,6 +195,25 @@ None.
 - **Command**: `./deploy.sh` (validates us-east1 image, warns on any of the 16
   `STRIPE_PRICE_*` keys missing — NBA/NHL × 2 terms added 2026-10-14, exact-name
   match — or a FIREBASE env, health-checks apex + www + `/api/health`)
+- **The sweep's OIDC switch (2026-11-30, NOT deployed; needs John's go)**: the next
+  `./deploy.sh` (1) creates `ipl-sweep-invoker@golf-data-projects` if missing, with no
+  role (needs `iam.serviceAccounts.create`, and `actAs` on it for step 3; John's
+  owner account has both), BEFORE the build; (2) deploys with
+  `--update-env-vars=IPL_SWEEP_AUDIENCE=<sweep URL>,IPL_SWEEP_INVOKER=<that account>`
+  and `--remove-secrets=IPL_SWEEP_TOKEN`; (3) updates `ipl-entitlement-sweep` to
+  `--oidc-service-account-email` + `--oidc-token-audience` + `--clear-headers`
+  (create path: the same OIDC flags, no header); (4) reads the job back and exits 1
+  if an `x-ipl-sweep-token` header is still there (presence only, value never
+  printed) or the OIDC account / audience differ. The Secret Manager secret
+  `ipl-sweep-token` is left in place: nothing reads it after this deploy, and
+  deleting it is John's call. Verify after: the job's `httpTarget` shows
+  `oidcToken` and no header, and the next 04:20 ET run returns 200 (Cloud
+  Scheduler's last-attempt status, or the app's `ipl sweep:` log line).
+- **Deploy ORDER with `ssa-pipeline-audit`**: this repo FIRST. The auditor's next
+  `./deploy.sh` grants its SA `roles/cloudscheduler.viewer` on `golf-data-projects`
+  (C13), which shows every job's headers, so its pre-check refuses to run while
+  `ipl-entitlement-sweep` still carries `x-ipl-sweep-token` (John, 2026-11-30: "Move
+  sweep to OIDC first").
 - **One-time paywall bootstrap**: `./deploy.sh bootstrap` prints the exact
   steps (Firestore create, IAM grants, Firebase authorizedDomains + OAuth
   redirect URI, envs, Stripe products/webhook). Steps 3's redirect-URI add is
@@ -250,7 +278,10 @@ None.
   portfolio links a raw form. **A new apex page needs its route AND an entry
   in `_RAW_HTML_CANONICAL`**: `tests/test_public_hardening.py` walks every
   `.html` under `static/` and fails on one that is in neither map. Non-HTML
-  files (`/js/auth.js` etc.) still pass through by path.
+  files (`/js/auth.js` etc.) still pass through by path. Its spelling test
+  sends `./` and `../` straight into the ASGI app (`_asgi_get`): httpx, under
+  TestClient, removes those segments before sending, so through it they
+  passed even with `posixpath.normpath` deleted (measured 2026-11-30).
 - **`/signin` has two `<noscript>` blocks (2026-11-30).** One in `<head>` hides
   `#state-loading`, and one in the card says sign-in needs JavaScript, with
   links to /pricing and /help (both work without it). Without them a no-JS
@@ -452,8 +483,31 @@ None.
   `tests/test_partner_launch.py` pins it.
 - Partner entitlements are TIME-BOXED (`expires_at`, 7d): league gates don't
   check expiry, so the daily sweep (`POST /partner/inplaylabs/sweep`, Cloud
-  Scheduler + `IPL_SWEEP_TOKEN` header) is what actually revokes them. If
+  Scheduler `ipl-entitlement-sweep`) is what actually revokes them. If
   partner members report access that never expires, check the scheduler.
+- **The sweep accepts only Cloud Scheduler's OIDC token (2026-11-30; NOT deployed,
+  the live job and revision still use the shared secret).** `partner.verify_sweep_caller`
+  takes `Authorization: Bearer <Google-signed ID token>` and checks, through
+  google-auth's `verify_oauth2_token` (Google's OAuth2 certs, 30 s clock skew) and
+  again itself: audience == `IPL_SWEEP_AUDIENCE`, issuer `accounts.google.com` or
+  `https://accounts.google.com`, email == `IPL_SWEEP_INVOKER` with `email_verified`
+  the boolean `true`. Anything else is refused: 401 (no / malformed / unverifiable /
+  expired / wrong-audience or -issuer token, and a cert-fetch failure) or 403 (a
+  valid Google token for another account); the log line says which, never the
+  token. Either env var unset = 404 (dormant). The `x-ipl-sweep-token` path is
+  gone, so the old secret is no credential. Why: Cloud Scheduler has no per-job
+  IAM, so `roles/cloudscheduler.viewer` on `golf-data-projects` showed that
+  plaintext header to every holder, the pipeline auditor's C13 grant included.
+  `./deploy.sh` sets both env vars and the scheduler's `--oidc-token-audience`
+  from one variable, so they cannot drift. If the sweep starts failing: 401 =
+  audience / issuer / token problem (compare the job's `oidcToken.audience` with
+  the env), 403 = the job mints as another account. Minting needs the Cloud
+  Scheduler service agent's `roles/cloudscheduler.serviceAgent` on the project
+  (`iam.serviceAccounts.getOpenIdToken`); checked present 2026-11-30.
+  `gcloud scheduler jobs update http --remove-headers=KEY` on its own crashes in
+  gcloud 587 (TypeError on a None dict, before any API call), hence
+  `--clear-headers`; the job's only other header, `User-Agent`, is Cloud
+  Scheduler's own.
 - **League live/coming-soon status has ONE declared authority:
   `LEAGUE_STATUS` in `api/entitlements.py` (E45, wave 3).** The homepage card
   badges (static/index.html) and the /help live-products copy (which exists

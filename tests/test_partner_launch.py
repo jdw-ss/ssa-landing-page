@@ -236,7 +236,8 @@ def test_grant_writes_timeboxed_doc():
 def test_routes_registered_and_fail_closed(monkeypatch, keypair):
     """Unconfigured lanes 404 (deploy-dark safety); a garbage assertion on a
     configured lane returns the GENERIC 403, and the sweep is invisible until
-    its token is configured."""
+    its OIDC audience and invoker are configured (2026-11-30; the token checks
+    themselves are in tests/test_partner_sweep_auth.py)."""
     from fastapi.testclient import TestClient
     from api.app import app
 
@@ -251,13 +252,27 @@ def test_routes_registered_and_fail_closed(monkeypatch, keypair):
     assert r.status_code == 403
     assert r.json()["detail"] == "Launch could not be verified"
 
-    # sweep: 404 unset, 403 wrong token
+    # sweep: 404 unset (the retired shared secret configures nothing), 401
+    # without a Bearer token once configured; no token, so nothing is fetched.
+    # partner.sweep is stubbed: on a regression to the shared-secret route the
+    # matching secret below would otherwise run the REAL Firestore sweep.
+    import api.partner as partner_mod
+    swept = []
+    monkeypatch.setattr(partner_mod, "sweep", lambda db=None: swept.append(1) or {})
     r = client.post("/partner/inplaylabs/sweep")
     assert r.status_code == 404
     monkeypatch.setenv("IPL_SWEEP_TOKEN", "sweep-secret")
     r = client.post("/partner/inplaylabs/sweep",
-                    headers={"x-ipl-sweep-token": "wrong"})
-    assert r.status_code == 403
+                    headers={"x-ipl-sweep-token": "sweep-secret"})
+    assert r.status_code == 404
+    monkeypatch.setenv("IPL_SWEEP_AUDIENCE",
+                       "https://sportsbookscienceanalytics.com/partner/inplaylabs/sweep")
+    monkeypatch.setenv("IPL_SWEEP_INVOKER",
+                       "ipl-sweep-invoker@golf-data-projects.iam.gserviceaccount.com")
+    r = client.post("/partner/inplaylabs/sweep",
+                    headers={"x-ipl-sweep-token": "sweep-secret"})
+    assert r.status_code == 401
+    assert swept == []
 
 
 # ── The account widget's partner branch tracks partner.py's namespaces ──────

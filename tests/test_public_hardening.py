@@ -351,23 +351,58 @@ def test_every_redirect_target_serves_that_shell(client):
         assert r.text == (_STATIC / rel).read_text(encoding="utf-8"), (rel, route)
 
 
-@pytest.mark.parametrize("path", [
-    "/static//signin.html",
-    "/static/./signin.html",
-    "/static/signin.html/",
-    "/static/js/../signin.html",
-    "/static/css/..%2fsignin.html",
-    "/js/..%2fsignin.html",
-    "/signin.html/",
+def _asgi_get(app, target: str) -> tuple[int, dict]:
+    """GET `target` straight into the ASGI app, unnormalised, the way uvicorn
+    hands a request over (scope `path` is the percent-decoded target, nothing
+    else is done to it). httpx, under TestClient, removes `./` and `../`
+    segments before it sends, so those spellings cannot reach the middleware
+    through it. Returns (status, lower-cased response headers)."""
+    import asyncio
+    from urllib.parse import unquote
+
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+             "method": "GET", "scheme": "http", "path": unquote(target),
+             "raw_path": target.encode("ascii"), "query_string": b"", "root_path": "",
+             "headers": [(b"host", b"testserver")], "client": ("127.0.0.1", 50000),
+             "server": ("testserver", 80)}
+    sent = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(app(scope, receive, send))
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    return start["status"], {k.decode("latin-1"): v.decode("latin-1") for k, v in start["headers"]}
+
+
+@pytest.mark.parametrize("path, raw", [
+    ("/static//signin.html", False),
+    ("/static/./signin.html", True),
+    ("/static/signin.html/", False),
+    ("/static/js/../signin.html", True),
+    ("/static/css/..%2fsignin.html", False),
+    ("/js/..%2fsignin.html", False),
+    ("/signin.html/", False),
 ])
-def test_raw_shell_guard_holds_under_every_spelling(client, path):
+def test_raw_shell_guard_holds_under_every_spelling(client, path, raw):
     """StaticFiles normpaths its child path and the catch-all resolves it, so
     `//`, `./`, `../`, a decoded `%2f` and a trailing slash all reach the
     file; a guard keyed on the exact spelling lets each through
-    (nba-dashboard's static-shell guard, review 3)."""
-    r = client.get(path, follow_redirects=False)
-    assert r.status_code == 301, (path, r.status_code)
-    assert r.headers["location"] == "/signin"
+    (nba-dashboard's static-shell guard, review 3). httpx (under TestClient)
+    removes `./` and `../` segments before it sends, so through it those two
+    arrive as /static/signin.html and pass with no normpath at all (measured
+    2026-11-30); they go to the ASGI app raw instead (`_asgi_get`), and then
+    each of the seven fails without the guard's posixpath.normpath."""
+    if raw:
+        status, headers = _asgi_get(client.app, path)
+    else:
+        r = client.get(path, follow_redirects=False)
+        status, headers = r.status_code, r.headers
+    assert status == 301, (path, status)
+    assert headers["location"] == "/signin"
 
 
 def test_raw_shell_redirect_keeps_the_query(client):

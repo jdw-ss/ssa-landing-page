@@ -14,6 +14,10 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/tokens.css?v=6">
+    <!-- No JavaScript, no sign-in: the session check and the Google popup are
+         both script, so the card's only visible line used to read "Checking
+         your session…" forever. Hide it; the card's own <noscript> says why. -->
+    <noscript><style>#state-loading { display: none; }</style></noscript>
     <script>
         // The apex is the ONE auth origin (FIREBASE_AUTH_DOMAIN) — canonicalize
         // www → apex before any auth code runs so the OAuth handshake origin
@@ -157,6 +161,8 @@
 
         .loading { color: var(--text-muted); font-size: 14px; padding: 12px 0; }
         .hidden { display: none; }
+        .noscript-note { color: var(--text-dim); font-size: 14px; line-height: 1.55; padding: 4px 0 8px; }
+        .noscript-note a { color: var(--accent); text-decoration: none; }
 
         footer { text-align: center; padding: 24px; color: var(--text-muted); font-size: 0.8rem; }
     </style>
@@ -205,6 +211,12 @@
             <div class="error-box" id="error-box" role="alert"></div>
 
             <div id="state-loading" class="loading" role="status">Checking your session…</div>
+            <noscript>
+                <p class="noscript-note">Signing in needs JavaScript: the Google
+                sign-in window can't open without it. Turn JavaScript on for
+                this site and reload this page. <a href="/pricing">Pricing</a>
+                and <a href="/help">Help</a> work without it.</p>
+            </noscript>
 
             <div id="state-signedout" class="hidden">
                 <button class="google-btn" id="google-btn">

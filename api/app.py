@@ -28,6 +28,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import posixpath
 import secrets
 from datetime import timedelta
 from pathlib import Path
@@ -501,6 +502,61 @@ def _page(name: str, cache: str = "no-cache") -> FileResponse:
     return FileResponse(STATIC_DIR / name, headers={"Cache-Control": cache})
 
 
+def _not_found_page() -> FileResponse:
+    return FileResponse(
+        STATIC_DIR / "404.html",
+        status_code=404,
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+# Each page shell's ONE public URL, keyed by its file under static/. The
+# catch-all and the /static mount both serve files by path, so until
+# 2026-11-30 every shell also answered 200 at its raw filename (/pricing.html,
+# /help/index.html, /static/signin.html ...): duplicate pages, and the
+# /signin + /account copies skipped their no-store policy (the /static form
+# even took the 5-minute public asset cache). Those forms now 301 to the
+# route with the query kept, so an old /signin.html?next=... still lands
+# where it meant to. A redirect, not a 404: nothing in the portfolio links a
+# raw form (workspace grep 2026-11-30), but the pre-2026-07-30 nginx apex
+# served /index.html, so an old inbound link may exist. 404.html has no
+# route and answers the real 404. A new apex page needs its route AND an
+# entry here (tests/test_public_hardening.py walks every .html file).
+_RAW_HTML_CANONICAL = {
+    "index.html": "/",
+    "pricing.html": "/pricing",
+    "help/index.html": "/help",
+    "terms/index.html": "/terms",
+    "privacy/index.html": "/privacy",
+    "signin.html": "/signin",
+    "account.html": "/account",
+}
+_RAW_HTML_NO_ROUTE = frozenset({"404.html"})
+
+
+@app.middleware("http")
+async def canonicalize_raw_html(request: Request, call_next):
+    """301 a page shell's raw-filename path to its route; 404.html by path is
+    a real 404. Keyed on the NORMALISED path, catch-all and /static forms
+    alike: StaticFiles normpaths its child path and the catch-all resolves
+    it, so `//`, `./`, `../`, a trailing slash or a decoded `%2f` reach the
+    same file (nba-dashboard's static-shell guard lesson). Any other .html
+    path passes through untouched. Registered after cache_static_assets, so
+    it wraps it: a /static form never takes the asset cache."""
+    if request.method in ("GET", "HEAD"):
+        rel = posixpath.normpath(request.url.path).lstrip("/")
+        if rel.startswith("static/"):
+            rel = rel[len("static/"):]
+        target = _RAW_HTML_CANONICAL.get(rel)
+        if target is not None:
+            if request.url.query:
+                target += f"?{request.url.query}"
+            return RedirectResponse(target, status_code=301)
+        if rel in _RAW_HTML_NO_ROUTE:
+            return _not_found_page()
+    return await call_next(request)
+
+
 @app.get("/", include_in_schema=False)
 async def index():
     return _page("index.html")
@@ -708,11 +764,7 @@ async def serve_rest(full_path: str):
         file_path = None
     if file_path is not None and file_path.is_relative_to(static_root) and file_path.is_file():
         return FileResponse(file_path)
-    return FileResponse(
-        STATIC_DIR / "404.html",
-        status_code=404,
-        headers={"Cache-Control": "no-cache"},
-    )
+    return _not_found_page()
 
 
 # ── Security response headers ────────────────────────────────────────────────

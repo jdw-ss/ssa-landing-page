@@ -122,6 +122,13 @@ cd '/Users/johnwilson/Claude Projects/ssa-landing-page' && \
   python3 -m uvicorn api.app:app --reload --host 127.0.0.1 --port 8085
 ```
 
+**Tests**: `FIREBASE_PROJECT_ID=ssa-auth-71d16 python3.13 -m pytest -q` (190 on
+2026-11-30; the node-based `tests/js/*` run inside pytest). The value is
+public (`api/app.py` defaults the auth proxy host to it). Without it in the environment,
+`test_partner_launch.py::test_routes_registered_and_fail_closed` fails with a
+500, because the launch route initializes firebase_admin before it verifies
+the assertion; a fresh worktree has no environment to supply it.
+
 **Partner view** (an inplayLABS member's /pricing): the `ssa-landing-partner`
 launch config (port **8087**) adds `DEV_UID=ipl_preview`,
 `DEV_ENTITLEMENTS=nfl` and an `IPL_TOOL_MAP` with the three registered tools
@@ -229,6 +236,26 @@ None.
   `data:` favicon in every apex shell's `<head>`; the hex literals in both
   are token VALUES (#0b0f16 = `--bg`, #58a6ff = `--accent`) because a
   standalone SVG cannot read CSS custom properties.
+- **Page shells answer ONLY at their routes (2026-11-30).** The catch-all and
+  the `/static` mount serve files by path, so every shell used to answer 200
+  at its raw filename too (`/pricing.html`, `/help/index.html`,
+  `/static/signin.html` ...; live-checked 2026-11-30). Those were duplicates,
+  and the `/static` form of `/signin` + `/account` took the 5-minute public
+  asset cache instead of `no-store`. Middleware `canonicalize_raw_html` (in
+  `api/app.py`, Pages section) now 301s each raw form to its route with the
+  query kept, keyed on the NORMALISED path (`//`, `./`, `../`, a decoded
+  `%2f` and a trailing slash all reach the file). `/404.html` by path is a
+  real 404. It is a redirect, not a 404, because the pre-2026-07-30 nginx
+  apex served `/index.html`; no shell, front-door rule or Stripe URL in the
+  portfolio links a raw form. **A new apex page needs its route AND an entry
+  in `_RAW_HTML_CANONICAL`**: `tests/test_public_hardening.py` walks every
+  `.html` under `static/` and fails on one that is in neither map. Non-HTML
+  files (`/js/auth.js` etc.) still pass through by path.
+- **`/signin` has two `<noscript>` blocks (2026-11-30).** One in `<head>` hides
+  `#state-loading`, and one in the card says sign-in needs JavaScript, with
+  links to /pricing and /help (both work without it). Without them a no-JS
+  visitor saw "Checking your session…" forever. Pinned by
+  `tests/test_signin_and_legal_static.py`.
 - **`/og-default.png` is served from the ROOT, not `/static/`** — twelve shells
   across ten repos hardcode the absolute apex URL for `og:image` /
   `twitter:image` / the schema.org Organization logo. Moving or renaming it
@@ -257,6 +284,12 @@ None.
   materially** — the session mint stamps the accepted version on
   `customers/{uid}` (best-effort, never blocks sign-in). The clickwrap line
   lives in `/signin`'s fineprint; keep both in step with the Terms.
+  The 2026-11-30 scope edit was NOT treated as material: the Terms and
+  Privacy openers (and the Privacy `__session` line) now name the apex
+  league paths (`/nfl`, `/ncaaf` ...) first and keep "its league
+  subdomains" as coverage, so the Service they describe did not change.
+  `TOS_VERSION` and both effective dates stay 2026-08-13. If John wants it
+  treated as a new version, set all three to the deploy date in that deploy.
 - **`static/help/index.html` FAQ answers exist TWICE** — visible `<details>`
   AND the FAQPage JSON-LD in `<head>`. Google requires them to match; edit
   both in the same commit (the 2026-08-13 legal pass tripped on this).

@@ -301,3 +301,88 @@ def test_no_root_absolute_asset_paths_in_js():
     assert not offenders, (
         "root-absolute /static/ paths break under the apex prefix:\n  "
         + "\n  ".join(offenders))
+
+
+# ── Page shells answer only at their routes (2026-11-30) ─────────────────────
+# The catch-all and the /static mount serve files by path, so every shell also
+# answered 200 at its raw filename: /pricing.html, /help/index.html,
+# /static/signin.html ... duplicates of the canonical routes, and the
+# /signin + /account copies skipped their no-store policy (the /static form
+# took the 5-minute public asset cache instead). Raw forms now 301 to the
+# route; 404.html, which has no route, is a real 404 by path.
+
+from pathlib import Path  # noqa: E402
+
+_STATIC = Path(__file__).resolve().parent.parent / "static"
+_HTML_FILES = sorted(p.relative_to(_STATIC).as_posix() for p in _STATIC.rglob("*.html"))
+
+
+def test_every_html_file_has_a_route_or_is_declared_routeless(client):
+    """A new apex page needs its route AND an entry in _RAW_HTML_CANONICAL, or
+    its raw filename is one more 200 duplicate of the page. A file that must
+    be served by path (a Search Console verification file, say) needs an
+    explicit exception here and in the middleware."""
+    from api.app import _RAW_HTML_CANONICAL, _RAW_HTML_NO_ROUTE
+    assert set(_HTML_FILES) == set(_RAW_HTML_CANONICAL) | _RAW_HTML_NO_ROUTE
+
+
+@pytest.mark.parametrize("prefix", ["/", "/static/"])
+@pytest.mark.parametrize("rel", _HTML_FILES)
+def test_no_page_shell_answers_200_at_its_filename(client, rel, prefix):
+    from api.app import _RAW_HTML_CANONICAL
+    r = client.get(prefix + rel, follow_redirects=False)
+    if rel in _RAW_HTML_CANONICAL:
+        assert r.status_code == 301, (prefix + rel, r.status_code)
+        assert r.headers["location"] == _RAW_HTML_CANONICAL[rel]
+    else:
+        assert r.status_code == 404, (prefix + rel, r.status_code)
+        assert r.headers.get("cache-control") == "no-cache"
+    r = client.head(prefix + rel, follow_redirects=False)
+    assert r.status_code in (301, 404), ("HEAD " + prefix + rel, r.status_code)
+
+
+def test_every_redirect_target_serves_that_shell(client):
+    """The map can't point a raw form at the wrong page: each route serves
+    exactly the file it is keyed by."""
+    from api.app import _RAW_HTML_CANONICAL
+    for rel, route in _RAW_HTML_CANONICAL.items():
+        r = client.get(route, follow_redirects=False)
+        assert r.status_code == 200, route
+        assert r.text == (_STATIC / rel).read_text(encoding="utf-8"), (rel, route)
+
+
+@pytest.mark.parametrize("path", [
+    "/static//signin.html",
+    "/static/./signin.html",
+    "/static/signin.html/",
+    "/static/js/../signin.html",
+    "/static/css/..%2fsignin.html",
+    "/js/..%2fsignin.html",
+    "/signin.html/",
+])
+def test_raw_shell_guard_holds_under_every_spelling(client, path):
+    """StaticFiles normpaths its child path and the catch-all resolves it, so
+    `//`, `./`, `../`, a decoded `%2f` and a trailing slash all reach the
+    file; a guard keyed on the exact spelling lets each through
+    (nba-dashboard's static-shell guard, review 3)."""
+    r = client.get(path, follow_redirects=False)
+    assert r.status_code == 301, (path, r.status_code)
+    assert r.headers["location"] == "/signin"
+
+
+def test_raw_shell_redirect_keeps_the_query(client):
+    r = client.get("/signin.html?next=%2Fpricing", follow_redirects=False)
+    assert r.status_code == 301
+    assert r.headers["location"] == "/signin?next=%2Fpricing"
+    r = client.get("/static/account.html?checkout=success&sku=sport_cfl",
+                   follow_redirects=False)
+    assert r.status_code == 301
+    assert r.headers["location"] == "/account?checkout=success&sku=sport_cfl"
+
+
+@pytest.mark.parametrize("path", [
+    "/static/css/tokens.css", "/static/js/account.js", "/static//js/auth.js",
+    "/js/auth.js", "/robots.txt", "/og-default.png", "/favicon.ico",
+])
+def test_assets_still_serve_by_path(client, path):
+    assert client.get(path, follow_redirects=False).status_code == 200, path

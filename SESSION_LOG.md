@@ -6,6 +6,46 @@ Write an entry at the end of any non-trivial session (anything that produced com
 
 ---
 
+## 2026-11-30 — Audit tail: raw `.html` paths 301 to their routes, a no-JS note on /signin, Terms/Privacy scope names the apex paths — NOT deployed
+
+**Agent**: claude-opus-5-5 (backlog builder) | **Branch**: `backlog-2026-11-30` (worktree, not merged) | **Commits**: this one | **Not deployed**
+
+- **Ask**: workspace `ideas.md` short-list item 10, the 2026-09-02 UX-audit tail (John 2026-11-30: "Go ahead and do
+  them"). This repo's share is three low-severity apex items, plus E36's "hub EPL-card pipeline-freshness pill" only
+  if the hub shows an EPL card to an operator.
+- **Raw `.html` duplicates**: every raw form tried answered 200 before the change: 18 locally, including
+  `/static//signin.html`, `/signin.html/` and `/js/..%2fsignin.html`. The `/static` forms (signin and account included)
+  carried `public, max-age=300`. A live GET on 2026-11-30 matched: `/pricing.html`, `/signin.html`, `/index.html`,
+  `/help/index.html` and `/404.html` returned 200, and `/static/signin.html` returned 200 with `public, max-age=300`.
+  Checked first: no hub or league shell, vendored JS, Stripe success/cancel/portal URL or front-door rule links a raw
+  form, and the urlmap's apex default service is this one, so these paths reach the hub. **Changed**: the
+  `canonicalize_raw_html` middleware 301s the seven shells (`_RAW_HTML_CANONICAL`) to their routes, query kept,
+  keyed on the normalised path. `404.html` by path is a real 404 (`_RAW_HTML_NO_ROUTE`), and `_not_found_page()` is
+  shared with the catch-all. I chose a redirect over a 404 because the pre-2026-07-30 nginx apex served `/index.html`.
+- **/signin without JavaScript**: a `<noscript><style>` in `<head>` hides `#state-loading`. A `<noscript>` note in the
+  card says sign-in needs JavaScript and links /pricing and /help. Styling uses tokens only (`--text-dim` text,
+  `--accent` links), with no chrome change.
+- **Terms/Privacy scope**: both openers now read "sportsbookscienceanalytics.com, including its league sites (such
+  as sportsbookscienceanalytics.com/nfl, /ncaaf, /cfl, /golf, /nba, /nhl and /soccer) and its league subdomains".
+  The Privacy `__session` line now says the cookie "works across every league site and league subdomain". I did not
+  treat this as material, so `TOS_VERSION` and both effective dates stay 2026-08-13 (CLAUDE.md gotcha; John's call).
+- **E36 hub EPL pill: not this repo.** The apex is a single public audience with no internal host, and its homepage
+  shows a public Soccer card, not an EPL card. The audit's E36 entry ("Pipeline-freshness pill on the hub's Premier
+  League card", audience internal) is soccer-hub's internal tools-directory card.
+- **Tests**: 37 new, 190 total. `tests/test_public_hardening.py` walks every static `.html` at `/` and `/static/`
+  (GET and HEAD), checks that each target route serves that file, tries 7 spellings, checks the query is kept and
+  that assets still serve. The new `tests/test_signin_and_legal_static.py` has 4 tests. With the changes reverted,
+  26 and 4 of them fail. Suite: `FIREBASE_PROJECT_ID=ssa-auth-71d16 python3.13 -m pytest -q` gives 190 passed.
+  Without that variable, one existing partner test returns 500 in a fresh worktree (now in CLAUDE.md → Tests).
+- **Preview** (local on port 8896, Playwright headless Chromium): with JavaScript disabled, /signin shows the note and
+  no "Checking your session…" at 1280 and 375 px. With JavaScript on it is unchanged (dev signed-in card, no note).
+  `/pricing.html` lands on `/pricing`, `/static/signin.html?next=%2Fpricing` on `/signin?next=%2Fpricing`, and
+  `/404.html` returns 404.
+- **Open**: deploy on John's go (`./deploy.sh`). Afterwards check that `/pricing.html` returns 301 to `/pricing` and
+  `/static/signin.html` returns 301 to `/signin` on the apex.
+
+---
+
 ## 2026-11-27 — NBA onto inplayLABS: registration drafted, map flip held; Late Game joins the NBA paid list — DEPLOYED `ssa-landing-00046-f6b`
 
 **Agent**: claude-opus-5-5 | **Branch**: `main` | **Commits**: `920e321`, this one (stamp) | **Deployed** `ssa-landing-00046-f6b` (John: "Deploy it")

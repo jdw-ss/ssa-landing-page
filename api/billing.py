@@ -15,9 +15,9 @@ Model (John's decisions, 2026-07-30; terms added 2026-08-08):
     2026-08-26 an upgrade is a NEW Checkout for the target plan
     (apply_plan_change); the webhook cancels the replaced subscriptions with
     prorate=True only after checkout.session.completed. Stripe turns their
-    unused time into a PENDING proration invoice item tied to the cancelled
-    subscription, not customer-balance credit; which invoice (if any) applies
-    it is unverified (CLAUDE.md, billing). The in-place prorated price swap
+    unused time into a PENDING proration invoice item on the customer (linked
+    to no subscription) that the new plan's first renewal applies once
+    (measured 2026-11-30 on Managed Payments; CLAUDE.md). The in-place prorated price swap
     of 2026-08-07 is retired.
   - No free trials. Promotion codes allowed at checkout; the friend codes are
     100%-off-forever, single-use each (scripts/stripe_bootstrap_live.py).
@@ -316,8 +316,8 @@ def create_checkout_session(user: dict, sku: str, term: str = "monthly",
 # checkout.session.completed does the webhook cancel the replaced
 # subscriptions with prorate=True, so the new plan's full price is due at
 # checkout. Stripe records the replaced plans' unused time as a pending
-# proration invoice item tied to the cancelled subscription (NOT
-# customer-balance credit); which invoice applies it is unverified. The same
+# proration invoice item on the customer (linked to no subscription), which
+# the new plan's first renewal applies once (measured 2026-11-30). The same
 # flow covers monthly → 6-month on the SAME SKU. The one asymmetry left: a
 # change may never LOWER the term on the same SKU (6-month NCAAF → monthly
 # NCAAF); that attempt is BLOCKED (_raise_blocked). A bigger

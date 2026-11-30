@@ -73,9 +73,10 @@ applies to the league apps. Architecture of record:
   for the target plan (no promo codes). Nothing changes until that checkout
   completes: on `checkout.session.completed` the webhook cancels the replaced
   subscriptions with `prorate=True`. Stripe records their unused time as a
-  PENDING proration invoice item tied to the cancelled subscription, not
-  customer-balance credit, and which invoice (if any) applies it is
-  unverified: see the upgrade-credit gotcha. The old in-place
+  PENDING proration invoice item on the CUSTOMER (linked to no
+  subscription), and the new plan's first renewal applies it exactly once:
+  measured on Managed Payments subscriptions 2026-11-30, see the
+  upgrade-credit gotcha. The old in-place
   `Subscription.modify` price swap is gone (see `apply_plan_change`).
   Customer copy makes NO claim about credit for unused time (John's
   decision, 2026-09-29: ship the partner block and the webhook fix now,
@@ -314,37 +315,28 @@ None.
   says `show_prices: false`. You only see it locally when neither Stripe nor
   the override is set. `SHOW_PREVIEW_PRICES=1` overrides for LOCAL
   exploration only (it's in the launch config); never set it on Cloud Run.
-- **An upgrade's proration credit is NOT verified to reach any invoice**
-  (review finding, 2026-09-29). No longer a deploy gate: since John's
-  2026-09-29 decision the upgrade copy makes no credit claim (see Billing
-  above). The check below still decides whether a credit sentence may come
-  back, whether `/terms` §7 is true, and whether the cancel needs
-  `invoice_now`. The webhook cancels each replaced subscription with
-  `Subscription.cancel(id, prorate=True)` and no `invoice_now`. Stripe's API
-  reference says `prorate` "will generate a proration invoice item that
-  credits remaining unused time": a pending invoice item tied to the
-  cancelled subscription, not customer-balance credit. The docs conflict on
-  what sweeps it. The invoice-item reference says scheduled invoices for
-  other subscriptions ignore an item set to one subscription, and the cancel
-  guide says items left by an immediate cancel "won't be processed unless
-  you specifically generate an invoice that includes them", yet the same
-  guide warns another active subscription might bill them. Riskiest case: a
-  6-month plan with ~5 months left, upgraded to a monthly bigger package.
-  **Check** (local `.env` sandbox + `python3 -m scripts.stripe_bootstrap_test`
-  + `stripe listen`, never live): buy a 6-month sport, upgrade to the monthly
-  Football Bundle through /pricing, complete checkout, then inspect the
-  invoice item the cancel created (`proration`,
-  `parent.subscription_details.subscription`, still pending?) and whether
-  `Invoice.create_preview(subscription=<new sub>)` shows the credit line.
-  Repeat for monthly → 6-month on one SKU and for two subscriptions → one
-  bundle. Then John decides: if the credit lands on the new plan's renewal,
-  the copy may say so (narrow the ban in `tests/test_upgrade_copy.py` in
-  the same commit); if not, either cancel with `prorate=True,
-  invoice_now=True` (a finalized negative invoice moves the credit onto the
-  customer balance, which Stripe applies to the next finalized invoice; a
-  billing change) or keep the copy silent on credit. Re-read `/terms` §7
-  "Upgrades" against the result and bump `TOS_VERSION` if it changes
-  materially.
+- **An upgrade's proration credit IS applied, once, at the new plan's first renewal (measured 2026-11-30;
+  John: "Keep it").** The webhook cancels each replaced subscription with `Subscription.cancel(id,
+  prorate=True)` and no `invoice_now`. In a sandbox copied from live, on Managed Payments subscriptions
+  bought through production's exact Checkout parameters (John completed the four Checkouts with card
+  4242; test clocks; NBA $99.99 monthly upgraded to All-Access $299.99 at day 15 of 30):
+  - the cancel leaves a -$50.00 pending item ("Unused time on NBA ...") on the customer, linked to NO
+    subscription (the 2026-09-29 reading of the docs, "tied to the cancelled subscription, likely never
+    applied", was wrong for this account);
+  - the upgrade Checkout charges the full $299.99; the first All-Access renewal carries the -$50.00 line
+    and charges $249.99; the second charges $299.99; the customer balance never moves;
+  - `invoice_now=True` is ACCEPTED under Managed Payments (no error) and nets the same: a -$50.00 invoice on
+    the old subscription, a -$50.00 balance, $249.99 at the first renewal. John kept the code as it is.
+  - `/terms` §7 "Upgrades" ("credit for the unused portion ... against the new one") matches what Stripe
+    does: no change, no `TOS_VERSION` bump. The customer-facing upgrade copy still makes no credit claim
+    (John's 2026-09-29 call); a credit sentence may now come back on his say-so (narrow the ban in
+    `tests/test_upgrade_copy.py` in the same commit).
+  - Not measured: a taxed renewal (the sandbox Checkout estimated Colorado tax at 9.15% before the address was
+    confirmed; the test used a $0-tax California address), the 6-month case (arithmetic: ~$250 of credit for
+    5 of 6 months left), and an upgrade cancelled before its first renewal (the credit only ever comes off a
+    later invoice under any option, so such a customer gets nothing back; inferred).
+  - Scripts and an ids-only log of both runs (no live call, every test object deleted or archived) were kept in
+    the hub session's scratch dir, not in the repo.
 - **Local `.env` points at a disposable Stripe CLI sandbox** (created
   2026-08-08, expires 2026-08-15 unless claimed) — the previous test key had
   expired. Re-run `stripe sandbox create` + `python3 -m

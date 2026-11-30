@@ -755,6 +755,16 @@ webhook if they offer one · email-free header identity chip (cosmetic).
 
 <!-- New entries go directly below this line -->
 
+## 2026-11-30 — Upgrade credit measured on Managed Payments: applied once at the first renewal (John: "Keep it")
+
+- The open item since 2026-09-29, closed. Hub-run sandbox experiment: John's sandbox key from the Keychain (test
+  prefix checked; never printed), John completing four sandbox Checkouts by hand with card 4242, test clocks.
+- `cancel(prorate=True)` (production) leaves a -$50.00 customer-level pending item that the new All-Access
+  subscription's first renewal applies once ($249.99, then $299.99). `invoice_now=True` is accepted under Managed
+  Payments and nets the same. `/terms` §7 is accurate; no TOS bump. John: "Keep it" (no code change).
+- Docs corrected: CLAUDE.md's billing bullet and the upgrade-credit gotcha, two comments in `api/billing.py`. No
+  behaviour changed, so no deploy.
+
 ## 2026-08-16 — Launch gate opened: the apex is indexable
 
 **Agent**: claude-opus-5 | Deployed `ssa-landing-00026-lnc`

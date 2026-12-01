@@ -30,9 +30,9 @@ Write an entry at the end of any non-trivial session (anything that produced com
 - **Open**: the first real `ipl launch ok: tool=ssa-nba-model` (inplayLABS runs the test-lane launch once John sends
   the reply); `api/partner.py:52` doc-vs-code drift (deploy.sh does not sanity-check the IPL keys) still not fixed.
 
-## 2026-11-30 — Audit tail: raw `.html` paths 301 to their routes, a no-JS note on /signin, Terms/Privacy scope names the apex paths; the inplayLABS sweep moves to Cloud Scheduler OIDC — NOT deployed
+## 2026-11-30 — Audit tail: raw `.html` paths 301 to their routes, a no-JS note on /signin, Terms/Privacy scope names the apex paths; the inplayLABS sweep moves to Cloud Scheduler OIDC — DEPLOYED 2026-12-01 `ssa-landing-00048-v4g`
 
-**Agent**: claude-opus-5-5 (backlog builder, then the fix pass) | **Branch**: `backlog-2026-11-30` (worktree, not merged) | **Commits**: `d7f57a5` (audit tail), the sweep OIDC commit (fix pass), the header commit (item-14 pass, 2026-12-01), the HEAD + colour-scheme commit (extras pass, 2026-12-01) | **Not deployed**
+**Agent**: claude-opus-5-5 (backlog builder, then the fix pass) | **Branch**: `backlog-2026-11-30` (worktree; merged to `main` as `e4e62db` on 2026-12-01) | **Commits**: `d7f57a5` (audit tail), the sweep OIDC commit (fix pass), the header commit (item-14 pass, 2026-12-01), the HEAD + colour-scheme commit (extras pass, 2026-12-01), merge `e4e62db`, this deploy record | **Deployed** `ssa-landing-00048-v4g` (2026-12-01)
 
 - **Ask**: workspace `ideas.md` short-list item 10, the 2026-09-02 UX-audit tail (John 2026-11-30: "Go ahead and do
   them"). This repo's share is three low-severity apex items, plus E36's "hub EPL-card pipeline-freshness pill" only
@@ -202,6 +202,37 @@ ahead and do all of those"). No billing, auth or API change.
   Suite: 296 passed (246 + 41 + 9).
 - **Open**: deploy with the rest of this branch on John's go. Afterwards `curl -I` on `/`, `/pricing` and `/signin`
   should answer 200 on the apex, and `/api/health` 405.
+
+**Deploy, 2026-12-01** (John: "Go ahead and ship when ready"). Merged into `main` as `e4e62db` over `38ac83b` (the
+NBA switch-on record); the only conflict was this file, both entries kept. Suite on the merged main: 296 passed.
+
+- **Deploy (2026-12-01)**: `./deploy.sh` from a clean detached worktree at `e4e62db`, 23:02:17-23:03:36Z. LIVE
+  `ssa-landing-00048-v4g` at 100%, image `sha256:58a633d70fab606f8414bfba8e3a59e824ab114190b1036d2f59344eb55ad29a`.
+  It created `ipl-sweep-invoker@golf-data-projects` (no project role, empty account policy). Env: 28 → 30 literal
+  names (`IPL_SWEEP_AUDIENCE`, `IPL_SWEEP_INVOKER`), secret refs 3 → 2 (`IPL_SWEEP_TOKEN` unbound), `IPL_TOOL_MAP`
+  still the four tools, config sanity silent. The `ipl-sweep-token` secret itself is untouched.
+- **Rollback**: `gcloud run services update-traffic ssa-landing --to-revisions=ssa-landing-00047-d6v=100
+  --region=us-east1 --project=golf-data-projects`. `00047-d6v` accepts only the retired header and the job now sends
+  OIDC, so a rollback also needs the job's header back, or the daily sweep is refused until it is.
+- **Smoke**: deploy.sh's apex, www and `/api/health` 200. `/pricing`, `/help`, `/terms`, `/privacy`, `/signin`,
+  `/account`, `/api/billing/catalog` (`show_prices` + `billing_configured` true, 8 catalog entries), `/robots.txt`,
+  `/sitemap.xml`, `/og-default.png`, `/favicon.ico`, `/nba/` and `/nfl/` 200; www 301s to the apex; both launch
+  lanes 422 on an empty POST. No ERROR line or 5xx on `00048-v4g`; its 401s are `/api/session/exchange` for the
+  signed-out browser loads below (the normal signed-out answer, 51 of them on `00046-f6b`) and the sweep probes.
+- **Live checks**: (a) the job reads back OIDC as `ipl-sweep-invoker` for the sweep URL, header names `User-Agent`
+  only. (b) `gcloud scheduler jobs run` at 23:04:06Z: the POST reached `00048-v4g` at 23:04:08Z, answered 200, and
+  logged `ipl sweep: 0 entitlements pruned, 0 lapsed slugs dropped, 0 jti pruned`; the job's last attempt is OK.
+  (c) Anonymous POST 401 ("no Bearer token"), a junk bearer 401 (logged as `b'<token>'`, never the value), the
+  retired header name 401. (d) Raw-socket HEAD on `/`, `/pricing`, `/signin`, `/help`, `/terms`, `/privacy`,
+  `/account`, the 404 page and `/pricing.html` gives the GET's status and headers with 0 body bytes; `/api/health`
+  HEAD 405 `Allow: GET`. (e) Headless Chromium, 32 fresh loads (8 pages × JS off / on × 1280 / 375 px):
+  `theme-color` `#0b0f16` once per page, root `color-scheme` dark, `tokens.css?v=7`. With JS off a visible Sign in
+  (42x16) links `/signin?next=` the page's route on 7 pages (the 404 uses `/account`) and /signin shows its note;
+  with JS on no noscript link renders and the Account control shows. Header row 39.5px on every load, no sideways
+  scroll. `/pricing.html` 301s to `/pricing`, `/static/signin.html?next=%2Fpricing` to `/signin?next=%2Fpricing`,
+  `/404.html` is 404.
+- **Open**: the first scheduled OIDC run (04:20 ET, 2026-12-02 09:20Z); deleting the `ipl-sweep-token` secret (John's
+  call).
 
 ---
 

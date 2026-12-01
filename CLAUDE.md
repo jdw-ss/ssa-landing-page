@@ -21,9 +21,13 @@ months) sell since 2026-10-14 (rev `ssa-landing-00045-pnh`; the live bootstrap
 minted products `prod_VRP7H1DhV3DmZB` / `prod_VRP75FD5WYBJP0` with lookup keys
 `sport_nba_*` / `sport_nhl_*`, the four `STRIPE_PRICE_SPORT_N{BA,HL}[_6MO]` envs
 went on the service as rev 00044 before the code deploy); Soccer is the only
-coming-soon league. **Live revision**: `ssa-landing-00047-d6v` (2026-12-01,
-env-only on the `920e321` image of `00046-f6b`: `IPL_TOOL_MAP` gains `ssa-nba-model`, so
-inplayLABS sells four tools: NFL, NCAAF, CFL, NBA). All-Access stayed at
+coming-soon league. **Live revision**: `ssa-landing-00048-v4g` (2026-12-01, `e4e62db`,
+the backlog-2026-11-30 merge: raw `.html` 301s, no-JS Sign in, HEAD on page routes,
+theme-color + `color-scheme: dark`, the sweep on Cloud Scheduler OIDC; env carried over
+plus `IPL_SWEEP_AUDIENCE` / `IPL_SWEEP_INVOKER`, `IPL_SWEEP_TOKEN` unbound). The revision
+before it, `ssa-landing-00047-d6v` (2026-12-01, env-only on the `920e321` image of
+`00046-f6b`), gave `IPL_TOOL_MAP` `ssa-nba-model`, so inplayLABS sells four tools: NFL,
+NCAAF, CFL, NBA. All-Access stayed at
 $299.99 (John: no increase, nobody migrated), which makes it half the six-sport
 sum — the chip reads "Save 50% + future sports".
 The "Pricing announced at launch" string in `pricing.html` is `planCard`'s
@@ -165,7 +169,7 @@ detail.
 
 | Job | Cadence | Target | Auth |
 |-----|---------|--------|------|
-| `ipl-entitlement-sweep` (us-east1, `golf-data-projects`) | daily 04:20 America/New_York (`20 4 * * *`) | `POST https://sportsbookscienceanalytics.com/partner/inplaylabs/sweep` | Google-signed OIDC ID token as `ipl-sweep-invoker@golf-data-projects.iam.gserviceaccount.com` (no roles), audience = that URL. Built 2026-11-30, NOT deployed: the live job still sends the `x-ipl-sweep-token` shared-secret header until the next `./deploy.sh` |
+| `ipl-entitlement-sweep` (us-east1, `golf-data-projects`) | daily 04:20 America/New_York (`20 4 * * *`) | `POST https://sportsbookscienceanalytics.com/partner/inplaylabs/sweep` | Google-signed OIDC ID token as `ipl-sweep-invoker@golf-data-projects.iam.gserviceaccount.com` (no roles), audience = that URL. Built 2026-11-30, LIVE since the 2026-12-01 deploy (`ssa-landing-00048-v4g`): the job sends no `x-ipl-sweep-token` header, and a manual run at 23:04Z returned 200 |
 
 Created by `./deploy.sh` (describe-else-create, so a hand-tuned cadence survives deploys; the
 update path sets only the auth token and clears the headers). This section read "None" from
@@ -196,8 +200,8 @@ update path sets only the auth token and clears the headers). This section read 
 - **Command**: `./deploy.sh` (validates us-east1 image, warns on any of the 16
   `STRIPE_PRICE_*` keys missing — NBA/NHL × 2 terms added 2026-10-14, exact-name
   match — or a FIREBASE env, health-checks apex + www + `/api/health`)
-- **The sweep's OIDC switch (2026-11-30, NOT deployed; needs John's go)**: the next
-  `./deploy.sh` (1) creates `ipl-sweep-invoker@golf-data-projects` if missing, with no
+- **The sweep's OIDC switch (2026-11-30; DEPLOYED 2026-12-01 in `ssa-landing-00048-v4g`,
+  which created the invoker)**: every `./deploy.sh` (1) creates `ipl-sweep-invoker@golf-data-projects` if missing, with no
   role (needs `iam.serviceAccounts.create`, and `actAs` on it for step 3; John's
   owner account has both), BEFORE the build; (2) deploys with
   `--update-env-vars=IPL_SWEEP_AUDIENCE=<sweep URL>,IPL_SWEEP_INVOKER=<that account>`
@@ -209,8 +213,11 @@ update path sets only the auth token and clears the headers). This section read 
   `ipl-sweep-token` is left in place: nothing reads it after this deploy, and
   deleting it is John's call. Verify after: the job's `httpTarget` shows
   `oidcToken` and no header, and the next 04:20 ET run returns 200 (Cloud
-  Scheduler's last-attempt status, or the app's `ipl sweep:` log line).
-- **Deploy ORDER with `ssa-pipeline-audit`**: this repo FIRST. The auditor's next
+  Scheduler's last-attempt status, or the app's `ipl sweep:` log line). Verified
+  2026-12-01: that read-back, plus a manual `gcloud scheduler jobs run` at 23:04Z
+  answered 200 on `00048-v4g` ("0 entitlements pruned"), and anonymous POSTs 401.
+- **Deploy ORDER with `ssa-pipeline-audit`** (satisfied 2026-12-01: `00048-v4g`
+  cleared the header): this repo FIRST. The auditor's next
   `./deploy.sh` grants its SA `roles/cloudscheduler.viewer` on `golf-data-projects`
   (C13), which shows every job's headers, so its pre-check refuses to run while
   `ipl-entitlement-sweep` still carries `x-ipl-sweep-token` (John, 2026-11-30: "Move
@@ -283,7 +290,7 @@ update path sets only the auth token and clears the headers). This section read 
   sends `./` and `../` straight into the ASGI app (`_asgi_get`): httpx, under
   TestClient, removes those segments before sending, so through it they
   passed even with `posixpath.normpath` deleted (measured 2026-11-30).
-- **Page routes answer HEAD (2026-12-01; branch, NOT deployed).** FastAPI's `@app.get` registers GET
+- **Page routes answer HEAD (2026-12-01; LIVE in `ssa-landing-00048-v4g`).** FastAPI's `@app.get` registers GET
   alone (Starlette's own `Route` adds HEAD, FastAPI's `APIRoute` does not), so every page answered
   HEAD with 405, live and locally (live `/`, `/pricing`, `/signin`: HEAD 405, GET 200, measured
   2026-12-01), and an uptime monitor or link checker using HEAD saw the storefront as down.
@@ -528,8 +535,8 @@ update path sets only the auth token and clears the headers). This section read 
   check expiry, so the daily sweep (`POST /partner/inplaylabs/sweep`, Cloud
   Scheduler `ipl-entitlement-sweep`) is what actually revokes them. If
   partner members report access that never expires, check the scheduler.
-- **The sweep accepts only Cloud Scheduler's OIDC token (2026-11-30; NOT deployed,
-  the live job and revision still use the shared secret).** `partner.verify_sweep_caller`
+- **The sweep accepts only Cloud Scheduler's OIDC token (2026-11-30; LIVE since
+  2026-12-01 in `ssa-landing-00048-v4g`, the job moved to OIDC in the same deploy).** `partner.verify_sweep_caller`
   takes `Authorization: Bearer <Google-signed ID token>` and checks, through
   google-auth's `verify_oauth2_token` (Google's OAuth2 certs, 30 s clock skew) and
   again itself: audience == `IPL_SWEEP_AUDIENCE`, issuer `accounts.google.com` or

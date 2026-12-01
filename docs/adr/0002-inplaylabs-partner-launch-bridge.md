@@ -8,8 +8,9 @@
   2026-08-26 "inplayLABS bridge ARMED"; the exact strings are in
   `docs/INPLAYLABS_ONBOARDING.md`.
   **[Amended 2026-11-30]** The sweep no longer uses `IPL_SWEEP_TOKEN`: see
-  decision 4's amendment (built on branch `backlog-2026-11-30`, NOT deployed;
-  the live revision and scheduler still use the shared secret until then).
+  decision 4's amendment (built on branch `backlog-2026-11-30`; deployed
+  2026-12-01 in Cloud Run revision `ssa-landing-00048-v4g`, which moved the
+  scheduler job to OIDC in the same run).
 - **Project**: `ssa-landing-page` — the bridge lives ONLY on the apex hub
 - **Driver**: jdw; decisions recorded 2026-08-25
 
@@ -107,7 +108,7 @@ touching six league repos or the Stripe machinery.
 
    > **[Amended 2026-11-30] The sweep authenticates with Cloud Scheduler OIDC,
    > not a shared secret** (John: "Move sweep to OIDC first"; built on branch
-   > `backlog-2026-11-30`, NOT deployed). The secret rode in a plaintext
+   > `backlog-2026-11-30`, deployed 2026-12-01 in `ssa-landing-00048-v4g`). The secret rode in a plaintext
    > `x-ipl-sweep-token` header on the `ipl-entitlement-sweep` job, and Cloud
    > Scheduler has no per-job IAM: `roles/cloudscheduler.viewer` on
    > `golf-data-projects` shows every job's headers, and the pipeline auditor's

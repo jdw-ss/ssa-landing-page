@@ -6,6 +6,30 @@ Write an entry at the end of any non-trivial session (anything that produced com
 
 ---
 
+## 2026-12-01 — NBA switched on for inplayLABS: `IPL_TOOL_MAP` gains `ssa-nba-model` — LIVE `ssa-landing-00047-d6v`
+
+**Agent**: claude-opus-5-5 | **Branch**: `main` | **Commits**: this one (fixture + docs) | **Deployed** `ssa-landing-00047-d6v`, env-only (John: "Flip it")
+
+- **Trigger**: inplayLABS confirmed `ssa-nba-model` on their test lane (production row staged, unlisted), which
+  was John's 2026-11-27 condition for the flip. They also asked whether the test lane compares `tool_id` and
+  `entitlement` or only `aud` (their test tile sent `ssa-nba-model-dev` in both).
+- **Answer, proven**: both lanes compare all three exactly (one `verify_assertion`, `api/partner.py:221-232`);
+  send production values on the test lane. A scratch run of the real routes with local keys (outside the repo, no
+  network or Firestore) gave 403 for their tile and for a `-dev` entitlement alone, 303 to `/nba/` for production
+  values (1-day `ipltest_` / 7-day `ipl_`), and 403 InvalidAudience before the flip. A second, adversarial read found
+  no test-lane relaxation, and HEAD's `api/` equals the deployed `920e321` apart from billing comments.
+- **Flip** at 2026-12-01 19:52:52Z after a no-drift re-describe: the documented `--update-env-vars '^|^…'` command.
+  `00047-d6v` at 100%, same image as `00046-f6b`, 31 env names + 3 secret refs unchanged, only `IPL_TOOL_MAP`
+  changed (old 3 entries identical), both lanes 422 on an empty POST, apex / `/api/health` / `/pricing` / `/nba/` 200,
+  no ERROR logs on the new revision. The map is shared, so the production lane opened at the same moment.
+- **Ride-along**: `tests/test_partner_billing_guard.py` TOOL_MAP / IPL_SKUS gain NBA and the NBA card is asserted
+  "Available through inplayLABS"; CLAUDE.md snapshot + Partner view (four tools; it had also left NHL off the
+  not-available list); the onboarding doc's addendum records their reply, our answer and the switch-on; the
+  workspace `ssa-landing-partner` launch config's map gains `ssa-nba-model`.
+- **Rollback**: `gcloud run services update-traffic ssa-landing --to-revisions=ssa-landing-00046-f6b=100 --region=us-east1 --project=golf-data-projects`.
+- **Open**: the first real `ipl launch ok: tool=ssa-nba-model` (inplayLABS runs the test-lane launch once John sends
+  the reply); `api/partner.py:52` doc-vs-code drift (deploy.sh does not sanity-check the IPL keys) still not fixed.
+
 ## 2026-11-27 — NBA onto inplayLABS: registration drafted, map flip held; Late Game joins the NBA paid list — DEPLOYED `ssa-landing-00046-f6b`
 
 **Agent**: claude-opus-5-5 | **Branch**: `main` | **Commits**: `920e321`, this one (stamp) | **Deployed** `ssa-landing-00046-f6b` (John: "Deploy it")

@@ -46,8 +46,9 @@ TOOL_MAP = json.dumps({
     "ssa-nfl-model": {"slug": "nfl", "dest": "https://example.test/nfl/"},
     "ssa-ncaaf-model": {"slug": "ncaaf", "dest": "https://example.test/ncaaf/"},
     "ssa-cfl-model": {"slug": "cfl", "dest": "https://example.test/cfl/"},
+    "ssa-nba-model": {"slug": "nba", "dest": "https://example.test/nba/"},
 })
-IPL_SKUS = ["sport_cfl", "sport_ncaaf", "sport_nfl"]  # catalog order
+IPL_SKUS = ["sport_cfl", "sport_ncaaf", "sport_nfl", "sport_nba"]  # catalog order
 
 
 def _purge_api_modules() -> None:
@@ -504,7 +505,8 @@ def test_partner_cards_only_offer_what_inplaylabs_sells():
     assert INCLUDED in cards["NFL Package"]
     assert AVAILABLE in cards["NCAAF Package"]
     assert AVAILABLE in cards["CFL Package"]
-    for label in ("Golf Package", "NBA Package", "NHL Package",
+    assert AVAILABLE in cards["NBA Package"]  # ssa-nba-model, live 2026-12-01
+    for label in ("Golf Package", "NHL Package",
                   "Football Bundle", "All-Access"):
         assert NOT_AVAILABLE in cards[label], label
         assert AVAILABLE not in cards[label], label

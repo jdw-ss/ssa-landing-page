@@ -15,8 +15,9 @@ to negotiate and marked TBD. Architecture on our side: ADR-0002.
   - `ssa-ncaaf-model` — NCAAF ELO model (`sportsbookscienceanalytics.com/ncaaf`)
   - `ssa-cfl-model` — CFL ELO model (`sportsbookscienceanalytics.com/cfl`)
   - `ssa-nba-model` — NBA ELO model (`sportsbookscienceanalytics.com/nba/`).
-    **Registration PENDING** (2026-11-27): not yet in the live
-    `IPL_TOOL_MAP`; see "NBA registration addendum" at the end.
+    **LIVE in `IPL_TOOL_MAP` since 2026-12-01** (`ssa-landing-00047-d6v`),
+    after inplayLABS registered it on their test lane; see "NBA
+    registration addendum" at the end.
 
   (Apex-path form since the cutover; the legacy `<league>.SSA` subdomains
   301 to these paths since 2026-08-26. The live `IPL_TOOL_MAP` dests have
@@ -111,7 +112,37 @@ live endpoints before activation.
 
 ---
 
-## NBA registration addendum (2026-11-27) — DRAFT, not yet sent
+## NBA registration addendum (2026-11-27) — SENT; switched on 2026-12-01
+
+**Their reply (2026-12-01)**: `ssa-nba-model` registered on their test lane
+(aud `ssa-nba-model`, test issuer and key unchanged, posting to
+`/launch-test`); the production row is staged, not listed. They asked
+whether the test lane compares `tool_id` and `entitlement` or only `aud`,
+because their test tile sent `tool_id = ssa-nba-model-dev` and
+`entitlement = data_tool:ssa-nba-model-dev`.
+
+**Our answer**: both lanes compare all three, exactly, through the one
+`verify_assertion` (`api/partner.py:221-232`); the lane only picks the
+JWKS/issuer, the uid prefix and the window. Send production values on the
+test lane too: aud = tool_id = `ssa-nba-model`, entitlement =
+`data_tool:ssa-nba-model`. Proven 2026-12-01 by driving the real routes
+with local keys (no network, no Firestore): their `-dev` tile is a 403
+("tool_id/audience mismatch"), a `-dev` entitlement alone is a 403, the
+production values 303 to `/nba/` with a 1-day `ipltest_` grant (7-day
+`ipl_` on `/launch`), and before the switch-on even the production values
+were a 403 (InvalidAudienceError). Refusals happen before the jti burn; the
+caller only ever sees the generic "Launch could not be verified".
+
+**Switched on 2026-12-01 19:52:52Z** (John: "Flip it") with the command
+below: `ssa-landing-00047-d6v` at 100%, same image as `00046-f6b`, env
+names and secret refs unchanged, only `IPL_TOOL_MAP` changed (the three
+existing entries identical), both lanes still 422 on an empty POST. The map
+is shared by both lanes, so the production lane accepts `ssa-nba-model` from
+the same moment; inplayLABS's unlisted production row is the gate there.
+Rollback: `gcloud run services update-traffic ssa-landing
+--to-revisions=ssa-landing-00046-f6b=100 --region=us-east1
+--project=golf-data-projects` (or re-run the command with the three-tool
+value).
 
 John's decisions (2026-11-27): NBA only (NHL later, after its own partner
 readiness check); same commercial terms as the NFL/NCAAF tools; flip our

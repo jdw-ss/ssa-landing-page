@@ -21,8 +21,9 @@ months) sell since 2026-10-14 (rev `ssa-landing-00045-pnh`; the live bootstrap
 minted products `prod_VRP7H1DhV3DmZB` / `prod_VRP75FD5WYBJP0` with lookup keys
 `sport_nba_*` / `sport_nhl_*`, the four `STRIPE_PRICE_SPORT_N{BA,HL}[_6MO]` envs
 went on the service as rev 00044 before the code deploy); Soccer is the only
-coming-soon league. **Live revision**: `ssa-landing-00046-f6b` (2026-11-27,
-`920e321`: the NBA paid list gains Late Game; env carried over unchanged). All-Access stayed at
+coming-soon league. **Live revision**: `ssa-landing-00047-d6v` (2026-12-01,
+env-only on the `920e321` image of `00046-f6b`: `IPL_TOOL_MAP` gains `ssa-nba-model`, so
+inplayLABS sells four tools: NFL, NCAAF, CFL, NBA). All-Access stayed at
 $299.99 (John: no increase, nobody migrated), which makes it half the six-sport
 sum — the chip reads "Save 50% + future sports".
 The "Pricing announced at launch" string in `pricing.html` is `planCard`'s
@@ -124,13 +125,13 @@ cd '/Users/johnwilson/Claude Projects/ssa-landing-page' && \
 
 **Partner view** (an inplayLABS member's /pricing): the `ssa-landing-partner`
 launch config (port **8087**) adds `DEV_UID=ipl_preview`,
-`DEV_ENTITLEMENTS=nfl` and an `IPL_TOOL_MAP` with the three registered tools
-(nfl, ncaaf, cfl). `DEV_UID` swaps the dev stub's uid (dev mode only,
+`DEV_ENTITLEMENTS=nfl` and an `IPL_TOOL_MAP` with the four registered tools
+(nfl, ncaaf, cfl, nba). `DEV_UID` swaps the dev stub's uid (dev mode only,
 `api/auth.py::_dev_user`), so the catalog reports `partner_member: true` and
 `partner_skus` (the sport SKUs the tool map sells). /pricing then shows the
-inplayLABS note, the NFL card "✓ Included through inplayLABS", NCAAF and CFL
-"Available through inplayLABS", Golf, the Football Bundle and All-Access "Not
-available with an inplayLABS sign-in", and no foot-notes (purchase copy plus
+inplayLABS note, the NFL card "✓ Included through inplayLABS", NCAAF, CFL and
+NBA "Available through inplayLABS", Golf, NHL, the Football Bundle and
+All-Access "Not available with an inplayLABS sign-in", and no foot-notes (purchase copy plus
 an `/account` link). `POST /api/billing/checkout` returns the 403. The
 header still shows the dev menu, not the partner chip: the dev-mode
 `auth.js` stub user has an email and no uid. For the same reason /account

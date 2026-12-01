@@ -3,6 +3,9 @@
    Values are WCAG-AA verified; copy this block verbatim, never retune it here.
    Green and red are DATA semantics only — blue and purple carry all chrome. */
 :root {
+  /* ── Colour scheme ───────────────────────────────────────────────────── */
+  color-scheme:    dark;     /* native controls + scrollbars render dark   */
+
   /* ── Surfaces ────────────────────────────────────────────────────────── */
   --bg:            #0b0f16;  /* page background                            */
   --bg-elev:       #161b22;  /* cards, nav bar, table headers              */

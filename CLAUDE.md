@@ -122,8 +122,8 @@ cd '/Users/johnwilson/Claude Projects/ssa-landing-page' && \
   python3 -m uvicorn api.app:app --reload --host 127.0.0.1 --port 8085
 ```
 
-**Tests**: `FIREBASE_PROJECT_ID=ssa-auth-71d16 python3.13 -m pytest -q` (246 on
-2026-12-01 after the header's no-JS Sign in and row-height pass; the node-based `tests/js/*` run inside pytest). The value is
+**Tests**: `FIREBASE_PROJECT_ID=ssa-auth-71d16 python3.13 -m pytest -q` (296 on
+2026-12-01 after the HEAD and colour-scheme pass; the node-based `tests/js/*` run inside pytest). The value is
 public (`api/app.py` defaults the auth proxy host to it). Without it in the environment,
 `test_partner_launch.py::test_routes_registered_and_fail_closed` fails with a
 500, because the launch route initializes firebase_admin before it verifies
@@ -282,6 +282,29 @@ update path sets only the auth token and clears the headers). This section read 
   sends `./` and `../` straight into the ASGI app (`_asgi_get`): httpx, under
   TestClient, removes those segments before sending, so through it they
   passed even with `posixpath.normpath` deleted (measured 2026-11-30).
+- **Page routes answer HEAD (2026-12-01; branch, NOT deployed).** FastAPI's `@app.get` registers GET
+  alone (Starlette's own `Route` adds HEAD, FastAPI's `APIRoute` does not), so every page answered
+  HEAD with 405, live and locally (live `/`, `/pricing`, `/signin`: HEAD 405, GET 200, measured
+  2026-12-01), and an uptime monitor or link checker using HEAD saw the storefront as down.
+  `_HeadAsGet` (pure ASGI, `api/app.py` Pages section, inside `security_headers`) runs a HEAD
+  outside `_OWN_METHOD_PREFIXES` (`/api`, `/partner`, `/__`) as the GET on a COPY of the scope and
+  drops the body, so status and headers are the GET's: pages, the slash / raw-filename / www 301s,
+  the 404 page, root assets, `/static`. Those three families keep their own methods: HEAD there is
+  still 405 with the route's old `Allow`, and no handler runs (the Firebase proxy would fetch
+  upstream). Never set `scope["method"]` in place: uvicorn reads its own scope to decide whether a
+  body may be written. A new GET page route goes into `PAGE_ROUTES` in
+  `tests/test_head_requests.py` (a listing test fails until it does); a new route family that must
+  keep its own methods goes into `_OWN_METHOD_PREFIXES`. Those tests drive the ASGI app directly,
+  because TestClient drops a HEAD body itself: through it a HEAD that leaks the body still passes.
+- **`tokens.css`'s `:root` block is synced, and every page carries one theme-color meta
+  (2026-12-01).** The block, which opens with `color-scheme: dark` since 2026-12-01 (native controls
+  and scrollbars render dark), is written by the workspace's `scripts/sync-tokens.sh` (`--root
+  ssa-landing-page=<worktree>` on a branch), never by hand. Every page has `<meta
+  name="theme-color" content="#0b0f16">` (the §1 `--bg`) on the line after its viewport meta, once
+  (DESIGN_SYSTEM.md §3). A new apex page needs that line: `tests/test_browser_theme.py` pins both,
+  and the workspace's `token-drift-check.sh --root` checks them against the doc. The apex has no
+  select, input or checkbox, and every button and link sets its own colours, so nothing rendered
+  changed (measured; see the 2026-11-30 session-log entry, 12-01 extras pass).
 - **`/signin` has three `<noscript>` blocks (2026-11-30; the header's 2026-12-01).** One in `<head>` hides
   `#state-loading`, and one in the card says sign-in needs JavaScript, with
   links to /pricing and /help (both work without it). Without them a no-JS

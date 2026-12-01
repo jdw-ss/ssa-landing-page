@@ -8,7 +8,7 @@ Write an entry at the end of any non-trivial session (anything that produced com
 
 ## 2026-11-30 — Audit tail: raw `.html` paths 301 to their routes, a no-JS note on /signin, Terms/Privacy scope names the apex paths; the inplayLABS sweep moves to Cloud Scheduler OIDC — NOT deployed
 
-**Agent**: claude-opus-5-5 (backlog builder, then the fix pass) | **Branch**: `backlog-2026-11-30` (worktree, not merged) | **Commits**: `d7f57a5` (audit tail), the sweep OIDC commit (fix pass), the header commit (item-14 pass, 2026-12-01) | **Not deployed**
+**Agent**: claude-opus-5-5 (backlog builder, then the fix pass) | **Branch**: `backlog-2026-11-30` (worktree, not merged) | **Commits**: `d7f57a5` (audit tail), the sweep OIDC commit (fix pass), the header commit (item-14 pass, 2026-12-01), the HEAD + colour-scheme commit (extras pass, 2026-12-01) | **Not deployed**
 
 - **Ask**: workspace `ideas.md` short-list item 10, the 2026-09-02 UX-audit tail (John 2026-11-30: "Go ahead and do
   them"). This repo's share is three low-severity apex items, plus E36's "hub EPL-card pipeline-freshness pill" only
@@ -140,6 +140,44 @@ billing, auth or route change.
   `tokens.css` at HEAD fails the rule test; `signin.html` alone back on `?v=6` fails the parity test; the old
   pricing helper fails against the new `pricing.html`. Suite: 246 passed (235 + 11).
 - **Open**: deploy with the rest of this branch on John's go.
+
+**Extras pass, 2026-12-01: HEAD on the page routes; `color-scheme: dark` and theme-color** (John 2026-12-01: "Go
+ahead and do all of those"). No billing, auth or API change.
+
+- **HEAD (12-01)**: before, every page route answered HEAD with 405: locally through uvicorn (`/`, the six pages,
+  the `/help/` 301, the 404 page, `/og-default.png`, `/favicon.ico`, `/robots.txt`, `/sitemap.xml`, `/js/auth.js`)
+  and live (`/`, `/pricing`, `/signin`: HEAD 405, GET 200). Only the raw-filename 301s, `/404.html`, the www 301 and
+  `/static` already took HEAD. `_HeadAsGet` (pure ASGI, registered after `canonicalize_raw_html`, so
+  `security_headers` wraps it) runs a HEAD outside `/api`, `/partner` and `/__` as the GET on a copied scope and
+  drops the body. Through uvicorn on 127.0.0.1:9116, 27 page paths (pages, 301s, the 404 page, root assets,
+  `/static`) answer HEAD with the GET's status and headers (Date aside) and a 0-byte body. `/api/health`,
+  `/api/billing/catalog`, `/api/session`, `/partner/inplaylabs/launch` and `/__/auth/handler` still answer 405.
+- **Colour scheme (12-01)**: `static/css/tokens.css` got the doc's §1 block from the workspace's `sync-tokens.sh
+  --root ssa-landing-page=<worktree>`: 3 lines, and the main checkout's sheet md5 is unchanged. `--check --root`
+  reports OK, and `token-drift-check.sh --root` passes (8 pages ok). All 8 pages carry
+  `<meta name="theme-color" content="#0b0f16">` on the line after the viewport meta. `tokens.css?v=` stays 7,
+  because this branch already bumped it past main's 6 and none of it is deployed.
+- **Measured (12-01)**: headless Chromium 145.0.7632.6, a fresh context per page at 1280x900. The pre-change tree
+  (`08f5cce`, git archive) ran on :9117 and this tree on :9116. Every request except 127.0.0.1 and Google Fonts was
+  aborted (none were). On all 8 pages the root's colour scheme goes `normal` → `dark`. No element in `<body>` changed
+  a computed colour (text, background, borders, outline, decoration, caret, fill, stroke, accent, shadow, or the
+  `::marker` / `::before` / `::after` colours) across 28 buttons, 180 links, 10 summaries and 81 list markers. Only
+  the unrendered `<html>` and `<head>` elements moved (their CanvasText colour). The apex has no select, input,
+  textarea or checkbox. The captures (full page, plus the viewport with scrollbars allowed) show 0 differing pixels
+  on 6 pages. /pricing and /account showed differences of at most 2/255 at rounded card corners, the same as
+  between two captures of the same tree, and a second after-capture matched the before pixel for pixel on both.
+  Not measured: scrollbars (headless Chromium on macOS uses overlay scrollbars, which never render, with or without
+  `--hide-scrollbars`) and focus rings.
+- **Tests (12-01)**: new `tests/test_head_requests.py` (41) sends raw ASGI requests behind a fail-closed socket
+  and `requests.get` tripwire. For 34 requests over every non-API GET route (a listing test fails on an unlisted
+  route), the middleware 301s and 404, and `/static`, it checks that HEAD gets the GET's status and headers in
+  order with an empty body. It checks the www 301 (4), and that every API, partner and proxy route keeps 405 with
+  its old `Allow`. New `tests/test_browser_theme.py` (9) covers the block's first line and each page's tag.
+  Revert-fails, each file restored byte for byte: without the `_HeadAsGet` registration 27 fail; with the body
+  forwarded 24; with the API families converted 1; `tokens.css` at HEAD fails 1; the eight pages at HEAD fail 8.
+  Suite: 296 passed (246 + 41 + 9).
+- **Open**: deploy with the rest of this branch on John's go. Afterwards `curl -I` on `/`, `/pricing` and `/signin`
+  should answer 200 on the apex, and `/api/health` 405.
 
 ---
 

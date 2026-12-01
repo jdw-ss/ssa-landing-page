@@ -570,6 +570,55 @@ async def canonicalize_raw_html(request: Request, call_next):
     return await call_next(request)
 
 
+# HEAD on the page routes (2026-12-01). FastAPI's @app.get registers GET alone
+# (Starlette's own Route adds HEAD to a GET route; FastAPI's APIRoute does
+# not), so every page answered HEAD with 405, locally and live: an uptime
+# monitor or link checker using HEAD saw /, /pricing, /signin ... as broken.
+# A HEAD outside the route families below now runs as the GET and goes out
+# with the body dropped, so its status and headers ARE the GET's: the pages,
+# their 301s (slash, raw filename, www), the 404 page, the root assets and
+# /static. The JSON API, the inplayLABS endpoints and the Firebase proxy keep
+# their own methods: HEAD there still answers 405 and runs no handler (the
+# proxy would fetch firebaseapp.com for it). Registered after the other page
+# middlewares, so it wraps them; security_headers (module end) wraps it.
+_OWN_METHOD_PREFIXES = ("/api", "/partner", "/__")
+
+
+def _keeps_own_methods(path: str) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in _OWN_METHOD_PREFIXES)
+
+
+class _HeadAsGet:
+    """Pure ASGI, not @app.middleware: the app below gets its own copy of the
+    scope with method GET, while the server keeps its HEAD scope (uvicorn
+    reads it to decide whether a body may be written)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "HEAD":
+            return await self.app(scope, receive, send)
+        path, root = scope["path"], scope.get("root_path", "")
+        if root and path.startswith(root):
+            path = path[len(root):]
+        if _keeps_own_methods(path):
+            return await self.app(scope, receive, send)
+
+        async def send_headers_only(message):
+            kind = message["type"]
+            if kind == "http.response.start":
+                await send(message)
+            elif kind == "http.response.pathsend" or (
+                    kind == "http.response.body" and not message.get("more_body", False)):
+                await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+        await self.app(dict(scope, method="GET"), receive, send_headers_only)
+
+
+app.add_middleware(_HeadAsGet)
+
+
 @app.get("/", include_in_schema=False)
 async def index():
     return _page("index.html")

@@ -11,3 +11,7 @@ stripe>=9.0.0
 # assertion arrives as a cross-site form POST, not JSON.
 PyJWT[crypto]>=2.8.0
 python-multipart>=0.0.9
+# The partner sweep verifies Cloud Scheduler's Google-signed OIDC ID token
+# (api/partner.py verify_sweep_caller). google-auth also arrives transitively
+# via firebase-admin; the sweep's auth depends on it, so pin it directly too.
+google-auth>=2.49.1

@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0b0f16">
     <meta name="robots" content="noindex, nofollow">
     <title>Sign in — Sportsbook Science Analytics</title>
     <!-- E45: SSA monogram favicon. A data-URI SVG cannot read CSS custom
@@ -13,7 +14,11 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/tokens.css?v=6">
+    <link rel="stylesheet" href="/static/css/tokens.css?v=7">
+    <!-- No JavaScript, no sign-in: the session check and the Google popup are
+         both script, so the card's only visible line used to read "Checking
+         your session…" forever. Hide it; the card's own <noscript> says why. -->
+    <noscript><style>#state-loading { display: none; }</style></noscript>
     <script>
         // The apex is the ONE auth origin (FIREBASE_AUTH_DOMAIN) — canonicalize
         // www → apex before any auth code runs so the OAuth handshake origin
@@ -157,6 +162,8 @@
 
         .loading { color: var(--text-muted); font-size: 14px; padding: 12px 0; }
         .hidden { display: none; }
+        .noscript-note { color: var(--text-dim); font-size: 14px; line-height: 1.55; padding: 4px 0 8px; }
+        .noscript-note a { color: var(--accent); text-decoration: none; }
 
         footer { text-align: center; padding: 24px; color: var(--text-muted); font-size: 0.8rem; }
     </style>
@@ -189,6 +196,14 @@
                     <a class="item" href="/pricing">View pricing</a>
                 </div>
             </div>
+            <noscript>
+                <!-- Without JS the Account button is inert (its menu above is
+                     display:none until account.js opens it), so hide it. No
+                     Sign in link here: this IS the sign-in page, so it would
+                     only link to itself, and the card's own <noscript> says
+                     why signing in needs JavaScript. -->
+                <style>.account-stub { display: none; }</style>
+            </noscript>
         </div>
     </nav>
 
@@ -205,6 +220,12 @@
             <div class="error-box" id="error-box" role="alert"></div>
 
             <div id="state-loading" class="loading" role="status">Checking your session…</div>
+            <noscript>
+                <p class="noscript-note">Signing in needs JavaScript: the Google
+                sign-in window can't open without it. Turn JavaScript on for
+                this site and reload this page. <a href="/pricing">Pricing</a>
+                and <a href="/help">Help</a> work without it.</p>
+            </noscript>
 
             <div id="state-signedout" class="hidden">
                 <button class="google-btn" id="google-btn">

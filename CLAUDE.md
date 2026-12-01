@@ -123,6 +123,13 @@ cd '/Users/johnwilson/Claude Projects/ssa-landing-page' && \
   python3 -m uvicorn api.app:app --reload --host 127.0.0.1 --port 8085
 ```
 
+**Tests**: `FIREBASE_PROJECT_ID=ssa-auth-71d16 python3.13 -m pytest -q` (296 on
+2026-12-01 after the HEAD and colour-scheme pass; the node-based `tests/js/*` run inside pytest). The value is
+public (`api/app.py` defaults the auth proxy host to it). Without it in the environment,
+`test_partner_launch.py::test_routes_registered_and_fail_closed` fails with a
+500, because the launch route initializes firebase_admin before it verifies
+the assertion; a fresh worktree has no environment to supply it.
+
 **Partner view** (an inplayLABS member's /pricing): the `ssa-landing-partner`
 launch config (port **8087**) adds `DEV_UID=ipl_preview`,
 `DEV_ENTITLEMENTS=nfl` and an `IPL_TOOL_MAP` with the four registered tools
@@ -156,7 +163,13 @@ detail.
 
 ## Schedules
 
-None.
+| Job | Cadence | Target | Auth |
+|-----|---------|--------|------|
+| `ipl-entitlement-sweep` (us-east1, `golf-data-projects`) | daily 04:20 America/New_York (`20 4 * * *`) | `POST https://sportsbookscienceanalytics.com/partner/inplaylabs/sweep` | Google-signed OIDC ID token as `ipl-sweep-invoker@golf-data-projects.iam.gserviceaccount.com` (no roles), audience = that URL. Built 2026-11-30, NOT deployed: the live job still sends the `x-ipl-sweep-token` shared-secret header until the next `./deploy.sh` |
+
+Created by `./deploy.sh` (describe-else-create, so a hand-tuned cadence survives deploys; the
+update path sets only the auth token and clears the headers). This section read "None" from
+2026-08-26, when the job first went live, until 2026-11-30.
 
 ## External connections
 
@@ -171,6 +184,9 @@ None.
   exact strings in `docs/INPLAYLABS_ONBOARDING.md`.
   Partner members are synthetic `ipl_*` Firebase uids with time-boxed
   entitlements (`source: inplaylabs`, 7-day window) — see the gotcha.
+  `/sweep` is not theirs: only our own Cloud Scheduler job calls it (see
+  Schedules), and since 2026-11-30 it verifies Google's OIDC token, fetching
+  Google's OAuth2 certs (`www.googleapis.com/oauth2/v1/certs`) per call.
 - **Firebase Auth** (`ssa-auth-71d16`) — id-token verify, session-cookie
   mint/verify, custom-token exchange; `/__/auth/*` + `/__/firebase/*`
   reverse-proxy to `ssa-auth-71d16.firebaseapp.com`
@@ -180,6 +196,25 @@ None.
 - **Command**: `./deploy.sh` (validates us-east1 image, warns on any of the 16
   `STRIPE_PRICE_*` keys missing — NBA/NHL × 2 terms added 2026-10-14, exact-name
   match — or a FIREBASE env, health-checks apex + www + `/api/health`)
+- **The sweep's OIDC switch (2026-11-30, NOT deployed; needs John's go)**: the next
+  `./deploy.sh` (1) creates `ipl-sweep-invoker@golf-data-projects` if missing, with no
+  role (needs `iam.serviceAccounts.create`, and `actAs` on it for step 3; John's
+  owner account has both), BEFORE the build; (2) deploys with
+  `--update-env-vars=IPL_SWEEP_AUDIENCE=<sweep URL>,IPL_SWEEP_INVOKER=<that account>`
+  and `--remove-secrets=IPL_SWEEP_TOKEN`; (3) updates `ipl-entitlement-sweep` to
+  `--oidc-service-account-email` + `--oidc-token-audience` + `--clear-headers`
+  (create path: the same OIDC flags, no header); (4) reads the job back and exits 1
+  if an `x-ipl-sweep-token` header is still there (presence only, value never
+  printed) or the OIDC account / audience differ. The Secret Manager secret
+  `ipl-sweep-token` is left in place: nothing reads it after this deploy, and
+  deleting it is John's call. Verify after: the job's `httpTarget` shows
+  `oidcToken` and no header, and the next 04:20 ET run returns 200 (Cloud
+  Scheduler's last-attempt status, or the app's `ipl sweep:` log line).
+- **Deploy ORDER with `ssa-pipeline-audit`**: this repo FIRST. The auditor's next
+  `./deploy.sh` grants its SA `roles/cloudscheduler.viewer` on `golf-data-projects`
+  (C13), which shows every job's headers, so its pre-check refuses to run while
+  `ipl-entitlement-sweep` still carries `x-ipl-sweep-token` (John, 2026-11-30: "Move
+  sweep to OIDC first").
 - **One-time paywall bootstrap**: `./deploy.sh bootstrap` prints the exact
   steps (Firestore create, IAM grants, Firebase authorizedDomains + OAuth
   redirect URI, envs, Stripe products/webhook). Steps 3's redirect-URI add is
@@ -230,6 +265,69 @@ None.
   `data:` favicon in every apex shell's `<head>`; the hex literals in both
   are token VALUES (#0b0f16 = `--bg`, #58a6ff = `--accent`) because a
   standalone SVG cannot read CSS custom properties.
+- **Page shells answer ONLY at their routes (2026-11-30).** The catch-all and
+  the `/static` mount serve files by path, so every shell used to answer 200
+  at its raw filename too (`/pricing.html`, `/help/index.html`,
+  `/static/signin.html` ...; live-checked 2026-11-30). Those were duplicates,
+  and the `/static` form of `/signin` + `/account` took the 5-minute public
+  asset cache instead of `no-store`. Middleware `canonicalize_raw_html` (in
+  `api/app.py`, Pages section) now 301s each raw form to its route with the
+  query kept, keyed on the NORMALISED path (`//`, `./`, `../`, a decoded
+  `%2f` and a trailing slash all reach the file). `/404.html` by path is a
+  real 404. It is a redirect, not a 404, because the pre-2026-07-30 nginx
+  apex served `/index.html`; no shell, front-door rule or Stripe URL in the
+  portfolio links a raw form. **A new apex page needs its route AND an entry
+  in `_RAW_HTML_CANONICAL`**: `tests/test_public_hardening.py` walks every
+  `.html` under `static/` and fails on one that is in neither map. Non-HTML
+  files (`/js/auth.js` etc.) still pass through by path. Its spelling test
+  sends `./` and `../` straight into the ASGI app (`_asgi_get`): httpx, under
+  TestClient, removes those segments before sending, so through it they
+  passed even with `posixpath.normpath` deleted (measured 2026-11-30).
+- **Page routes answer HEAD (2026-12-01; branch, NOT deployed).** FastAPI's `@app.get` registers GET
+  alone (Starlette's own `Route` adds HEAD, FastAPI's `APIRoute` does not), so every page answered
+  HEAD with 405, live and locally (live `/`, `/pricing`, `/signin`: HEAD 405, GET 200, measured
+  2026-12-01), and an uptime monitor or link checker using HEAD saw the storefront as down.
+  `_HeadAsGet` (pure ASGI, `api/app.py` Pages section, inside `security_headers`) runs a HEAD
+  outside `_OWN_METHOD_PREFIXES` (`/api`, `/partner`, `/__`) as the GET on a COPY of the scope and
+  drops the body, so status and headers are the GET's: pages, the slash / raw-filename / www 301s,
+  the 404 page, root assets, `/static`. Those three families keep their own methods: HEAD there is
+  still 405 with the route's old `Allow`, and no handler runs (the Firebase proxy would fetch
+  upstream). Never set `scope["method"]` in place: uvicorn reads its own scope to decide whether a
+  body may be written. A new GET page route goes into `PAGE_ROUTES` in
+  `tests/test_head_requests.py` (a listing test fails until it does); a new route family that must
+  keep its own methods goes into `_OWN_METHOD_PREFIXES`. Those tests drive the ASGI app directly,
+  because TestClient drops a HEAD body itself: through it a HEAD that leaks the body still passes.
+- **`tokens.css`'s `:root` block is synced, and every page carries one theme-color meta
+  (2026-12-01).** The block, which opens with `color-scheme: dark` since 2026-12-01 (native controls
+  and scrollbars render dark), is written by the workspace's `scripts/sync-tokens.sh` (`--root
+  ssa-landing-page=<worktree>` on a branch), never by hand. Every page has `<meta
+  name="theme-color" content="#0b0f16">` (the §1 `--bg`) on the line after its viewport meta, once
+  (DESIGN_SYSTEM.md §3). A new apex page needs that line: `tests/test_browser_theme.py` pins both,
+  and the workspace's `token-drift-check.sh --root` checks them against the doc. The apex has no
+  select, input or checkbox, and every button and link sets its own colours, so nothing rendered
+  changed (measured; see the 2026-11-30 session-log entry, 12-01 extras pass).
+- **`/signin` has three `<noscript>` blocks (2026-11-30; the header's 2026-12-01).** One in `<head>` hides
+  `#state-loading`, and one in the card says sign-in needs JavaScript, with
+  links to /pricing and /help (both work without it). Without them a no-JS
+  visitor saw "Checking your session…" forever. Pinned by
+  `tests/test_signin_and_legal_static.py`. The header's block only hides the
+  inert Account control: a Sign in link there would link to itself.
+- **Every header page offers Sign in without JavaScript, and the header row is
+  the league row's height (2026-12-01, John's item 14).** The `.account-stub`
+  menu is display:none until account.js opens it, so it is not a no-JS
+  fallback. Each page's `.nav-right` ends with nhl-dashboard's `<noscript>`
+  block: it hides the stub and links `/signin?next=` back to the page's own
+  route (the 404 uses `/account`). The league block in `static/css/tokens.css`
+  takes its line metrics from the body: 14px / 1.5 on a league page
+  (DESIGN_SYSTEM.md §2), 16px / normal here, so the apex row was 37px against
+  39.5px. An apex-only `.site-nav` rule after that block gives the row 14px /
+  1.5 and a content-box `min-height: calc(15px * 1.5)`, the league row's
+  tallest item (the `.active` league link, which no apex page has). Without
+  the floor the row is 38.5px. Do not move those line metrics onto `body`: the
+  apex body typography stays 16px / normal. Measured equal to the nhl public
+  shell, 0.000px apart: 39.5px with JS off and signed out, 51px signed in. A
+  new header page goes into `HEADER_PAGES` in `tests/test_header_chrome.py`,
+  which pins the blocks, the rule and one `tokens.css?v=` across the pages.
 - **`/og-default.png` is served from the ROOT, not `/static/`** — twelve shells
   across ten repos hardcode the absolute apex URL for `og:image` /
   `twitter:image` / the schema.org Organization logo. Moving or renaming it
@@ -258,6 +356,12 @@ None.
   materially** — the session mint stamps the accepted version on
   `customers/{uid}` (best-effort, never blocks sign-in). The clickwrap line
   lives in `/signin`'s fineprint; keep both in step with the Terms.
+  The 2026-11-30 scope edit was NOT treated as material: the Terms and
+  Privacy openers (and the Privacy `__session` line) now name the apex
+  league paths (`/nfl`, `/ncaaf` ...) first and keep "its league
+  subdomains" as coverage, so the Service they describe did not change.
+  `TOS_VERSION` and both effective dates stay 2026-08-13. If John wants it
+  treated as a new version, set all three to the deploy date in that deploy.
 - **`static/help/index.html` FAQ answers exist TWICE** — visible `<details>`
   AND the FAQPage JSON-LD in `<head>`. Google requires them to match; edit
   both in the same commit (the 2026-08-13 legal pass tripped on this).
@@ -266,6 +370,8 @@ None.
   cannot read `/api/billing/catalog`, so whenever prices change
   (`LAUNCH_PRICE_CENTS` in `api/entitlements.py`), update the `<noscript>`
   block in `static/pricing.html` in the same commit or it quotes stale prices.
+  The ladder is the `<noscript>` holding the `catalog-status` line, and the
+  header's no-JS Sign in block (2026-12-01) comes before it on the page.
   Pinned since 2026-10-14 by `tests/test_pricing_static.py`: every sport label
   and every `LAUNCH_PRICE_CENTS` amount must appear in the block, and no amount
   in the block may be absent from the table.
@@ -420,8 +526,31 @@ None.
   `tests/test_partner_launch.py` pins it.
 - Partner entitlements are TIME-BOXED (`expires_at`, 7d): league gates don't
   check expiry, so the daily sweep (`POST /partner/inplaylabs/sweep`, Cloud
-  Scheduler + `IPL_SWEEP_TOKEN` header) is what actually revokes them. If
+  Scheduler `ipl-entitlement-sweep`) is what actually revokes them. If
   partner members report access that never expires, check the scheduler.
+- **The sweep accepts only Cloud Scheduler's OIDC token (2026-11-30; NOT deployed,
+  the live job and revision still use the shared secret).** `partner.verify_sweep_caller`
+  takes `Authorization: Bearer <Google-signed ID token>` and checks, through
+  google-auth's `verify_oauth2_token` (Google's OAuth2 certs, 30 s clock skew) and
+  again itself: audience == `IPL_SWEEP_AUDIENCE`, issuer `accounts.google.com` or
+  `https://accounts.google.com`, email == `IPL_SWEEP_INVOKER` with `email_verified`
+  the boolean `true`. Anything else is refused: 401 (no / malformed / unverifiable /
+  expired / wrong-audience or -issuer token, and a cert-fetch failure) or 403 (a
+  valid Google token for another account); the log line says which, never the
+  token. Either env var unset = 404 (dormant). The `x-ipl-sweep-token` path is
+  gone, so the old secret is no credential. Why: Cloud Scheduler has no per-job
+  IAM, so `roles/cloudscheduler.viewer` on `golf-data-projects` showed that
+  plaintext header to every holder, the pipeline auditor's C13 grant included.
+  `./deploy.sh` sets both env vars and the scheduler's `--oidc-token-audience`
+  from one variable, so they cannot drift. If the sweep starts failing: 401 =
+  audience / issuer / token problem (compare the job's `oidcToken.audience` with
+  the env), 403 = the job mints as another account. Minting needs the Cloud
+  Scheduler service agent's `roles/cloudscheduler.serviceAgent` on the project
+  (`iam.serviceAccounts.getOpenIdToken`); checked present 2026-11-30.
+  `gcloud scheduler jobs update http --remove-headers=KEY` on its own crashes in
+  gcloud 587 (TypeError on a None dict, before any API call), hence
+  `--clear-headers`; the job's only other header, `User-Agent`, is Cloud
+  Scheduler's own.
 - **League live/coming-soon status has ONE declared authority:
   `LEAGUE_STATUS` in `api/entitlements.py` (E45, wave 3).** The homepage card
   badges (static/index.html) and the /help live-products copy (which exists

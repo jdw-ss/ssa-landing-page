@@ -49,7 +49,8 @@ Load-bearing design facts (full rationale in docs/adr/0002):
   transaction and is rejected. Docs carry ``expire_at`` and are pruned by
   the sweep.
 
-Configuration (env; deploy.sh sanity-checks the required ones):
+Configuration (env; ``./deploy.sh`` sets the two sweep keys itself, the
+others are set by hand, see ``./deploy.sh bootstrap``):
 
 - ``IPL_JWKS_URL`` / ``IPL_ISSUER``     — partner's JWKS + exact issuer.
 - ``IPL_TOOL_MAP``  — JSON: tool_id -> {"slug": ..., "dest": ...}, e.g.
@@ -58,7 +59,11 @@ Configuration (env; deploy.sh sanity-checks the required ones):
   the request (their contract, and ours: no open redirect).
 - ``IPL_TEST_JWKS_URL`` / ``IPL_TEST_ISSUER`` — optional test lane; absent
   means the test endpoint 404s.
-- ``IPL_SWEEP_TOKEN`` — shared secret the Cloud Scheduler sweep presents.
+- ``IPL_SWEEP_AUDIENCE`` / ``IPL_SWEEP_INVOKER`` — the audience and the
+  service-account email of the Google-signed OIDC ID token the Cloud
+  Scheduler sweep presents (:func:`verify_sweep_caller`). Either unset means
+  the sweep route 404s. Until 2026-11-30 the sweep presented a shared secret
+  (``IPL_SWEEP_TOKEN`` in an ``x-ipl-sweep-token`` header); that path is gone.
 """
 
 from __future__ import annotations
@@ -381,6 +386,85 @@ def sweep(db=None) -> dict:
                 "%d jti pruned", removed, pruned_slugs, jti_removed)
     return {"entitlements_pruned": removed, "slugs_pruned": pruned_slugs,
             "jti_pruned": jti_removed}
+
+
+# ── Sweep caller: Cloud Scheduler OIDC (2026-11-30) ─────────────────────────
+#
+# The daily ipl-entitlement-sweep scheduler used to send a shared secret in a
+# plaintext x-ipl-sweep-token header. Cloud Scheduler has no per-job IAM, so
+# anyone holding cloudscheduler.viewer on golf-data-projects could read it,
+# and the pipeline auditor's C13 grant would have (ssa-pipeline-audit
+# ADR-0008). John, 2026-11-30: "Move sweep to OIDC first". The scheduler now
+# sends a Google-signed OIDC ID token minted for a dedicated invoker service
+# account that holds no project roles, so nothing secret lives in the job.
+
+GOOGLE_ISSUERS = ("accounts.google.com", "https://accounts.google.com")
+
+
+class SweepAuthError(Exception):
+    """A refused sweep call. ``status`` is the HTTP answer: 401 for a missing,
+    malformed, unverifiable, expired or wrong-audience/issuer token, 403 for a
+    valid Google token minted for anyone but the invoker. ``reason`` goes to
+    the logs only."""
+
+    def __init__(self, status: int, reason: str):
+        super().__init__(reason)
+        self.status = status
+        self.reason = reason
+
+
+def sweep_auth_config() -> Optional[tuple[str, str]]:
+    """(audience, invoker email) from IPL_SWEEP_AUDIENCE / IPL_SWEEP_INVOKER,
+    or None while either is unset: the sweep route then 404s (dormant)."""
+    audience = os.environ.get("IPL_SWEEP_AUDIENCE", "").strip()
+    invoker = os.environ.get("IPL_SWEEP_INVOKER", "").strip()
+    if not audience or not invoker:
+        return None
+    return audience, invoker
+
+
+def _verify_google_id_token(token: str, audience: str) -> dict:
+    """google-auth's own verification: the signature against Google's OAuth2
+    certs (fetched over HTTPS, hence the route runs this off the event loop),
+    iat/exp with the bridge's clock skew, aud == audience and a Google iss."""
+    from google.auth.transport import requests as google_requests
+    from google.oauth2 import id_token
+
+    return id_token.verify_oauth2_token(
+        token, google_requests.Request(), audience=audience,
+        clock_skew_in_seconds=CLOCK_SKEW_SECONDS)
+
+
+def verify_sweep_caller(authorization: str, *, audience: str, invoker: str) -> dict:
+    """Accept the sweep call only from Cloud Scheduler's OIDC token for the
+    invoker: ``Authorization: Bearer <Google-signed ID token>`` whose audience
+    equals ``audience``, whose issuer is Google's (either spelling) and whose
+    email is ``invoker`` with ``email_verified`` true (the boolean, not a
+    truthy string). Fails closed: every exception from the verification is a
+    refusal. The iss and aud checks repeat google-auth's on purpose, so this
+    rule holds on its own. Returns the claims; raises SweepAuthError."""
+    scheme, _, token = (authorization or "").strip().partition(" ")
+    token = token.strip()
+    if scheme.lower() != "bearer" or not token:
+        raise SweepAuthError(401, "no Bearer token")
+    try:
+        claims = _verify_google_id_token(token, audience)
+    except Exception as exc:  # noqa: BLE001 — any failure refuses; none passes
+        # google-auth quotes a malformed token whole in its message: keep the
+        # diagnosis, never the token.
+        detail = str(exc).replace(token, "<token>")[:200]
+        raise SweepAuthError(
+            401, f"ID token rejected: {type(exc).__name__}: {detail}") from exc
+    if claims.get("iss") not in GOOGLE_ISSUERS:
+        raise SweepAuthError(401, f"issuer {claims.get('iss')!r} is not Google")
+    if claims.get("aud") != audience:
+        raise SweepAuthError(
+            401, f"audience {claims.get('aud')!r} is not the configured one")
+    if claims.get("email") != invoker or claims.get("email_verified") is not True:
+        raise SweepAuthError(
+            403, f"token for {claims.get('email')!r} (email_verified="
+                 f"{claims.get('email_verified')!r}) is not the sweep invoker")
+    return claims
 
 
 # ── Session mint (custom token → ID token → session cookie) ─────────────────

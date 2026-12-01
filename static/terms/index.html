@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0b0f16">
     <meta name="robots" content="index, follow">
     <meta name="description" content="Terms of Service for Sportsbook Science Analytics — subscription terms, disclaimers, and responsible-gaming information.">
     <title>Terms of Service — Sportsbook Science Analytics</title>
@@ -15,7 +16,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/tokens.css?v=6">
+    <link rel="stylesheet" href="/static/css/tokens.css?v=7">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -95,6 +96,15 @@
                     <a class="item" href="/pricing">View pricing</a>
                 </div>
             </div>
+            <noscript>
+                <!-- Without JS the Account button is inert (its menu above is
+                     display:none until account.js opens it); hide it and
+                     surface the sign-in link directly, back to this page as
+                     the widget's own link does. Pricing is already a static
+                     link in this row. -->
+                <style>.account-stub { display: none; }</style>
+                <a class="nav-right-link" href="/signin?next=%2Fterms">Sign in</a>
+            </noscript>
         </div>
     </nav>
 
@@ -103,7 +113,7 @@
         <div class="doc">
 <p><strong>Effective date: August 13, 2026</strong></p>
 
-<p>These Terms of Service (the "Terms") are a binding agreement between you and John D Wilson LLC d/b/a Sportsbook Science LLC, a Colorado limited liability company operating the website brand Sportsbook Science Analytics ("SSA", "we", "us", or "our"). They govern your use of sportsbookscienceanalytics.com and its league subdomains (including nfl., ncaaf., cfl., golf., nba., nhl., and soccer.sportsbookscienceanalytics.com) and all content, features, and subscription services offered there (collectively, the "Service"). Please read them carefully. Our <a href="/privacy">Privacy Policy</a> explains how we handle your information and is incorporated into these Terms by reference.</p>
+<p>These Terms of Service (the "Terms") are a binding agreement between you and John D Wilson LLC d/b/a Sportsbook Science LLC, a Colorado limited liability company operating the website brand Sportsbook Science Analytics ("SSA", "we", "us", or "our"). They govern your use of sportsbookscienceanalytics.com, including its league sites (such as sportsbookscienceanalytics.com/nfl, /ncaaf, /cfl, /golf, /nba, /nhl and /soccer) and its league subdomains, and all content, features, and subscription services offered there (collectively, the "Service"). Please read them carefully. Our <a href="/privacy">Privacy Policy</a> explains how we handle your information and is incorporated into these Terms by reference.</p>
 
 <h2 id="acceptance-of-terms">1. Acceptance of Terms</h2>
 <p>By creating an account, signing in, purchasing a subscription, or otherwise accessing or using the Service, you accept and agree to be bound by these Terms. If you do not agree, do not use the Service. When you sign in or subscribe, we record the version of the Terms you accepted and the time of acceptance.</p>

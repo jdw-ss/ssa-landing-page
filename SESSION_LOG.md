@@ -30,6 +30,181 @@ Write an entry at the end of any non-trivial session (anything that produced com
 - **Open**: the first real `ipl launch ok: tool=ssa-nba-model` (inplayLABS runs the test-lane launch once John sends
   the reply); `api/partner.py:52` doc-vs-code drift (deploy.sh does not sanity-check the IPL keys) still not fixed.
 
+## 2026-11-30 — Audit tail: raw `.html` paths 301 to their routes, a no-JS note on /signin, Terms/Privacy scope names the apex paths; the inplayLABS sweep moves to Cloud Scheduler OIDC — NOT deployed
+
+**Agent**: claude-opus-5-5 (backlog builder, then the fix pass) | **Branch**: `backlog-2026-11-30` (worktree, not merged) | **Commits**: `d7f57a5` (audit tail), the sweep OIDC commit (fix pass), the header commit (item-14 pass, 2026-12-01), the HEAD + colour-scheme commit (extras pass, 2026-12-01) | **Not deployed**
+
+- **Ask**: workspace `ideas.md` short-list item 10, the 2026-09-02 UX-audit tail (John 2026-11-30: "Go ahead and do
+  them"). This repo's share is three low-severity apex items, plus E36's "hub EPL-card pipeline-freshness pill" only
+  if the hub shows an EPL card to an operator.
+- **Raw `.html` duplicates**: every raw form tried answered 200 before the change: 18 locally, including
+  `/static//signin.html`, `/signin.html/` and `/js/..%2fsignin.html`. The `/static` forms (signin and account included)
+  carried `public, max-age=300`. A live GET on 2026-11-30 matched: `/pricing.html`, `/signin.html`, `/index.html`,
+  `/help/index.html` and `/404.html` returned 200, and `/static/signin.html` returned 200 with `public, max-age=300`.
+  Checked first: no hub or league shell, vendored JS, Stripe success/cancel/portal URL or front-door rule links a raw
+  form, and the urlmap's apex default service is this one, so these paths reach the hub. **Changed**: the
+  `canonicalize_raw_html` middleware 301s the seven shells (`_RAW_HTML_CANONICAL`) to their routes, query kept,
+  keyed on the normalised path. `404.html` by path is a real 404 (`_RAW_HTML_NO_ROUTE`), and `_not_found_page()` is
+  shared with the catch-all. I chose a redirect over a 404 because the pre-2026-07-30 nginx apex served `/index.html`.
+- **/signin without JavaScript**: a `<noscript><style>` in `<head>` hides `#state-loading`. A `<noscript>` note in the
+  card says sign-in needs JavaScript and links /pricing and /help. Styling uses tokens only (`--text-dim` text,
+  `--accent` links), with no chrome change.
+- **Terms/Privacy scope**: both openers now read "sportsbookscienceanalytics.com, including its league sites (such
+  as sportsbookscienceanalytics.com/nfl, /ncaaf, /cfl, /golf, /nba, /nhl and /soccer) and its league subdomains".
+  The Privacy `__session` line now says the cookie "works across every league site and league subdomain". I did not
+  treat this as material, so `TOS_VERSION` and both effective dates stay 2026-08-13 (CLAUDE.md gotcha; John's call).
+- **E36 hub EPL pill: not this repo.** The apex is a single public audience with no internal host, and its homepage
+  shows a public Soccer card, not an EPL card. The audit's E36 entry ("Pipeline-freshness pill on the hub's Premier
+  League card", audience internal) is soccer-hub's internal tools-directory card.
+- **Tests**: 37 new, 190 total. `tests/test_public_hardening.py` walks every static `.html` at `/` and `/static/`
+  (GET and HEAD), checks that each target route serves that file, tries 7 spellings, checks the query is kept and
+  that assets still serve. The new `tests/test_signin_and_legal_static.py` has 4 tests. With the changes reverted,
+  26 and 4 of them fail. Suite: `FIREBASE_PROJECT_ID=ssa-auth-71d16 python3.13 -m pytest -q` gives 190 passed.
+  Without that variable, one existing partner test returns 500 in a fresh worktree (now in CLAUDE.md → Tests).
+- **Preview** (local on port 8896, Playwright headless Chromium): with JavaScript disabled, /signin shows the note and
+  no "Checking your session…" at 1280 and 375 px. With JavaScript on it is unchanged (dev signed-in card, no note).
+  `/pricing.html` lands on `/pricing`, `/static/signin.html?next=%2Fpricing` on `/signin?next=%2Fpricing`, and
+  `/404.html` returns 404.
+- **Open**: deploy on John's go (`./deploy.sh`). Afterwards check that `/pricing.html` returns 301 to `/pricing` and
+  `/static/signin.html` returns 301 to `/signin` on the apex.
+
+**Fix pass, same day: the inplayLABS sweep moves to Cloud Scheduler OIDC** (John: "Move sweep to OIDC first", then
+the pipeline auditor's C13 deploy). Why: `ipl-entitlement-sweep` sent the `ipl-sweep-token` secret in a plaintext
+`x-ipl-sweep-token` header, and `roles/cloudscheduler.viewer` on `golf-data-projects`, which C13 needs (Cloud
+Scheduler has no per-job IAM), shows every job's headers.
+
+- **App**: `api/partner.py` gains `sweep_auth_config`, `verify_sweep_caller` and `SweepAuthError`; the route
+  (`api/app.py`) accepts only `Authorization: Bearer <Google-signed ID token>`: google-auth `verify_oauth2_token`
+  (Google's OAuth2 certs, 30 s skew), then its own issuer, audience (`IPL_SWEEP_AUDIENCE`), email
+  (`IPL_SWEEP_INVOKER`) and `email_verified is True` checks. 401 / 403 otherwise (the log names the reason, never the
+  token), 404 while either env var is unset. The `x-ipl-sweep-token` path and `import secrets` are gone.
+  `requirements.txt` pins `google-auth>=2.49.1` directly (the PyJWT precedent). The partner.py config docstring no
+  longer claims deploy.sh sanity-checks the IPL keys (the 2026-11-27 open item 5).
+- **deploy.sh**: creates `ipl-sweep-invoker@golf-data-projects` if missing (no role) before the build. The deploy
+  adds `--update-env-vars=IPL_SWEEP_AUDIENCE=…,IPL_SWEEP_INVOKER=…` and `--remove-secrets=IPL_SWEEP_TOKEN`. The
+  scheduler block is no longer gated on the secret and never reads it: it updates an existing job with
+  `--oidc-service-account-email` / `--oidc-token-audience` / `--clear-headers` (cadence untouched) or creates one
+  with the same OIDC flags, then reads the job back and exits 1 on a leftover header (presence only) or a wrong OIDC
+  account / audience. `--clear-headers`, not `--remove-headers`: gcloud 587's update hook raises TypeError on
+  `--remove-headers` alone (reproduced on the hook function locally, no API call). The old create line's `&& echo`
+  also hid a failed create from `set -e`; it is two statements now.
+- **Read-only live facts (2026-11-30)**: the job is ENABLED, `20 4 * * *` America/New_York, header NAMES `User-Agent`
+  and `x-ipl-sweep-token`, no auth token, last attempt 09:20Z ok. `ssa-landing-00046-f6b` binds `IPL_SWEEP_TOKEN`
+  from `ipl-sweep-token:latest` (28 literal env names, 3 secret refs). The Cloud Scheduler service agent
+  `service-414719400214@gcp-sa-cloudscheduler.iam.gserviceaccount.com` holds `roles/cloudscheduler.serviceAgent`,
+  which carries `iam.serviceAccounts.getOpenIdToken`, so minting needs no new grant. `ipl-sweep-invoker` does not
+  exist yet.
+- **Tests**: new `tests/test_partner_sweep_auth.py` (32) runs google-auth's real verification against a local RSA key
+  that a fake transport serves as Google's certs (no network): both issuer spellings sweep; a wrong or missing
+  audience or issuer, an expired or future-dated token, another key, an unknown kid and an HS256 token are 401;
+  another account, no email and `email_verified` false / missing / "true" are 403; no or non-Bearer tokens, the
+  retired header and a cert-fetch failure are 401; either var unset is 404; the log never carries the token; with
+  the verification stubbed, the route's own issuer and audience checks. `tests/test_deploy_script.py` (+13) runs
+  deploy.sh against a fake gcloud + curl: the update and create commands exactly; no secret read, header flag or IAM
+  binding on any path; the deploy's env and `--remove-secrets`; the invoker created before the deploy, and a failed
+  create stopping it; a leftover header (value never printed) and a wrong OIDC read-back failing it.
+  `test_routes_registered_and_fail_closed` now expects 404 for the retired secret and 401 once configured.
+- **Docstring fix**: `test_raw_shell_guard_holds_under_every_spelling` overstated `./` and `../`. With
+  `posixpath.normpath` deleted, TestClient sent both as `/static/signin.html` and they still got 301 (5 of 7 failed,
+  2 passed). They now go straight into the ASGI app (`_asgi_get`), and all 7 fail without normpath.
+- **Revert-fails**: 20 mutations, each killed, each file restored byte for byte (scratch harness): the route at HEAD
+  (33 failed); the email check, `email_verified` truthy or dropped, the own issuer check, the own audience check,
+  both audience layers, the catch narrowed to ValueError, not dormant, every 401 answered 403, the scheme check;
+  deploy.sh at HEAD (13 failed), no `--clear-headers`, no header read-back, no OIDC read-back, the secret left
+  bound, no invoker create, the update without OIDC flags; normpath dropped (7 failed).
+- **Near miss, fixed before commit**: the first version of the updated `test_routes_registered_and_fail_closed` sent
+  the matching retired secret without stubbing `partner.sweep`, so in the route-at-HEAD mutation it called the real
+  Firestore sweep. It could not authenticate (ADC dead, and HTTP(S) on a dead proxy for that run); the client
+  retried for 291 s and failed. The test now stubs `partner.sweep` and asserts it never ran; a scratch tripwire
+  (a Firestore client or a non-loopback connect raises) read 0 hits on the full suite and on that mutation.
+- **Suite**: 235 passed (190 before; +32, +13), also with HTTP(S) on a dead proxy and under the tripwire.
+  `scripts/sso-signer-check.sh`: PASS on the main checkouts and, via `SSA_WORKSPACE`, on this worktree.
+- **Open**: deploy on John's go, BEFORE the pipeline auditor's (its pre-check refuses otherwise). Then the job shows
+  `oidcToken` and no header, and the next 04:20 ET run returns 200. Deleting the `ipl-sweep-token` secret is John's
+  call (nothing reads it once this is deployed).
+
+**Item-14 pass, 2026-12-01: the header without JavaScript, and its row height** (John 2026-11-30, workspace
+`ideas.md` item 14: "Yes, do them"; 2026-12-01 "Lean finish"). Header markup, `tokens.css` and tests only; no
+billing, auth or route change.
+
+- **No-JS Sign in (2026-12-01)**: the Account control is a `<button>` whose menu is display:none until account.js
+  opens it, so with JavaScript off the header had no way to sign in. All eight header pages end `.nav-right` with
+  nhl-dashboard's `<noscript>` block: hide `.account-stub`, show a `Sign in` `.nav-right-link` to `/signin?next=`
+  the page's own route (`/`, `/pricing`, `/help`, `/terms`, `/privacy`, `/account`; the 404 uses `/account`,
+  /signin's own default). `/signin` only hides the control, since a link there would point at itself.
+- **Row height (2026-12-01)**: the league block in `tokens.css` takes its line metrics from the page body. League
+  bodies are 14px / 1.5 (DESIGN_SYSTEM.md §2) and apex bodies 16px / normal, so the row was 37px here and 39.5px on
+  a league page. An apex-only `.site-nav` rule after the league block sets 14px / 1.5 and a content-box
+  `min-height: calc(15px * 1.5)`, the height of a league row's tallest item (the `.active` league link). Without
+  that floor the apex row measured 38.5px. The apex body typography is unchanged. `tokens.css` is now `?v=7` on all
+  eight pages (main serves 6).
+- **Measured (2026-12-01)**: headless Chromium, fresh loads. Static renders of HEAD (67784b0) on 127.0.0.1:9023
+  and this tree on :9024, with the nhl public shell from its main checkout as the league reference. Every request
+  except 127.0.0.1 and Google Fonts was aborted, and `auth.js` was answered by a stub so the widget settled signed
+  out or signed in.
+  - Row height before → after: no JS 47 → 39.5 (the inert button is gone); signed out 37 → 39.5; signed in
+    51 → 51. The nhl figures are 39.5 / 39.5 / 51 at 375, 414 and 1280px. The difference from nhl is 0.000px on
+    every page at every width and in every state.
+  - `/account` signed out redirects to /signin, as it does in production, so it was measured without JS and
+    signed in only.
+  - Sideways scroll stays at 0 → 0 at 375 and 414 in all three states.
+  - Nothing else moved. Outside the row, 4,074 of 4,119 element boxes are unmoved or shifted by exactly the change
+    in row height. The other 45 are on /404 and /signin, whose `main` fills the viewport: `main` absorbs the
+    change in its height (8), and the card centred in it moves by half the change (37). Inside the row, 918 boxes
+    keep their x and width. Nothing else differs beyond 0.05px of layout rounding, which also shows where the row
+    did not change.
+  - Body typography is 16px / normal before and after.
+  - With JS off, every page except /signin shows `Sign in` (42x16px) with the right `next=`. With JS on, no
+    noscript link renders and the control is never hidden.
+  - Not measured: the opened Account menu. Its items now inherit line-height 1.5, as they do on league pages.
+- **Tests (2026-12-01)**: new `tests/test_header_chrome.py` (11) covers every header page listed, each
+  page's noscript block, the `.site-nav` rule and one `tokens.css?v=` across the pages, behind a fail-closed
+  socket tripwire. `tests/test_pricing_static.py` now picks the ladder by its `catalog-status` line, because the
+  header block comes first. Revert-fails, each file restored byte for byte: the eight pages at HEAD fail 8;
+  `tokens.css` at HEAD fails the rule test; `signin.html` alone back on `?v=6` fails the parity test; the old
+  pricing helper fails against the new `pricing.html`. Suite: 246 passed (235 + 11).
+- **Open**: deploy with the rest of this branch on John's go.
+
+**Extras pass, 2026-12-01: HEAD on the page routes; `color-scheme: dark` and theme-color** (John 2026-12-01: "Go
+ahead and do all of those"). No billing, auth or API change.
+
+- **HEAD (12-01)**: before, every page route answered HEAD with 405: locally through uvicorn (`/`, the six pages,
+  the `/help/` 301, the 404 page, `/og-default.png`, `/favicon.ico`, `/robots.txt`, `/sitemap.xml`, `/js/auth.js`)
+  and live (`/`, `/pricing`, `/signin`: HEAD 405, GET 200). Only the raw-filename 301s, `/404.html`, the www 301 and
+  `/static` already took HEAD. `_HeadAsGet` (pure ASGI, registered after `canonicalize_raw_html`, so
+  `security_headers` wraps it) runs a HEAD outside `/api`, `/partner` and `/__` as the GET on a copied scope and
+  drops the body. Through uvicorn on 127.0.0.1:9116, 27 page paths (pages, 301s, the 404 page, root assets,
+  `/static`) answer HEAD with the GET's status and headers (Date aside) and a 0-byte body. `/api/health`,
+  `/api/billing/catalog`, `/api/session`, `/partner/inplaylabs/launch` and `/__/auth/handler` still answer 405.
+- **Colour scheme (12-01)**: `static/css/tokens.css` got the doc's §1 block from the workspace's `sync-tokens.sh
+  --root ssa-landing-page=<worktree>`: 3 lines, and the main checkout's sheet md5 is unchanged. `--check --root`
+  reports OK, and `token-drift-check.sh --root` passes (8 pages ok). All 8 pages carry
+  `<meta name="theme-color" content="#0b0f16">` on the line after the viewport meta. `tokens.css?v=` stays 7,
+  because this branch already bumped it past main's 6 and none of it is deployed.
+- **Measured (12-01)**: headless Chromium 145.0.7632.6, a fresh context per page at 1280x900. The pre-change tree
+  (`08f5cce`, git archive) ran on :9117 and this tree on :9116. Every request except 127.0.0.1 and Google Fonts was
+  aborted (none were). On all 8 pages the root's colour scheme goes `normal` → `dark`. No element in `<body>` changed
+  a computed colour (text, background, borders, outline, decoration, caret, fill, stroke, accent, shadow, or the
+  `::marker` / `::before` / `::after` colours) across 28 buttons, 180 links, 10 summaries and 81 list markers. Only
+  the unrendered `<html>` and `<head>` elements moved (their CanvasText colour). The apex has no select, input,
+  textarea or checkbox. The captures (full page, plus the viewport with scrollbars allowed) show 0 differing pixels
+  on 6 pages. /pricing and /account showed differences of at most 2/255 at rounded card corners, the same as
+  between two captures of the same tree, and a second after-capture matched the before pixel for pixel on both.
+  Not measured: scrollbars (headless Chromium on macOS uses overlay scrollbars, which never render, with or without
+  `--hide-scrollbars`) and focus rings.
+- **Tests (12-01)**: new `tests/test_head_requests.py` (41) sends raw ASGI requests behind a fail-closed socket
+  and `requests.get` tripwire. For 34 requests over every non-API GET route (a listing test fails on an unlisted
+  route), the middleware 301s and 404, and `/static`, it checks that HEAD gets the GET's status and headers in
+  order with an empty body. It checks the www 301 (4), and that every API, partner and proxy route keeps 405 with
+  its old `Allow`. New `tests/test_browser_theme.py` (9) covers the block's first line and each page's tag.
+  Revert-fails, each file restored byte for byte: without the `_HeadAsGet` registration 27 fail; with the body
+  forwarded 24; with the API families converted 1; `tokens.css` at HEAD fails 1; the eight pages at HEAD fail 8.
+  Suite: 296 passed (246 + 41 + 9).
+- **Open**: deploy with the rest of this branch on John's go. Afterwards `curl -I` on `/`, `/pricing` and `/signin`
+  should answer 200 on the apex, and `/api/health` 405.
+
+---
+
 ## 2026-11-27 — NBA onto inplayLABS: registration drafted, map flip held; Late Game joins the NBA paid list — DEPLOYED `ssa-landing-00046-f6b`
 
 **Agent**: claude-opus-5-5 | **Branch**: `main` | **Commits**: `920e321`, this one (stamp) | **Deployed** `ssa-landing-00046-f6b` (John: "Deploy it")

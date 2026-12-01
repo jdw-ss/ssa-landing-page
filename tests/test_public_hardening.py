@@ -301,3 +301,123 @@ def test_no_root_absolute_asset_paths_in_js():
     assert not offenders, (
         "root-absolute /static/ paths break under the apex prefix:\n  "
         + "\n  ".join(offenders))
+
+
+# ── Page shells answer only at their routes (2026-11-30) ─────────────────────
+# The catch-all and the /static mount serve files by path, so every shell also
+# answered 200 at its raw filename: /pricing.html, /help/index.html,
+# /static/signin.html ... duplicates of the canonical routes, and the
+# /signin + /account copies skipped their no-store policy (the /static form
+# took the 5-minute public asset cache instead). Raw forms now 301 to the
+# route; 404.html, which has no route, is a real 404 by path.
+
+from pathlib import Path  # noqa: E402
+
+_STATIC = Path(__file__).resolve().parent.parent / "static"
+_HTML_FILES = sorted(p.relative_to(_STATIC).as_posix() for p in _STATIC.rglob("*.html"))
+
+
+def test_every_html_file_has_a_route_or_is_declared_routeless(client):
+    """A new apex page needs its route AND an entry in _RAW_HTML_CANONICAL, or
+    its raw filename is one more 200 duplicate of the page. A file that must
+    be served by path (a Search Console verification file, say) needs an
+    explicit exception here and in the middleware."""
+    from api.app import _RAW_HTML_CANONICAL, _RAW_HTML_NO_ROUTE
+    assert set(_HTML_FILES) == set(_RAW_HTML_CANONICAL) | _RAW_HTML_NO_ROUTE
+
+
+@pytest.mark.parametrize("prefix", ["/", "/static/"])
+@pytest.mark.parametrize("rel", _HTML_FILES)
+def test_no_page_shell_answers_200_at_its_filename(client, rel, prefix):
+    from api.app import _RAW_HTML_CANONICAL
+    r = client.get(prefix + rel, follow_redirects=False)
+    if rel in _RAW_HTML_CANONICAL:
+        assert r.status_code == 301, (prefix + rel, r.status_code)
+        assert r.headers["location"] == _RAW_HTML_CANONICAL[rel]
+    else:
+        assert r.status_code == 404, (prefix + rel, r.status_code)
+        assert r.headers.get("cache-control") == "no-cache"
+    r = client.head(prefix + rel, follow_redirects=False)
+    assert r.status_code in (301, 404), ("HEAD " + prefix + rel, r.status_code)
+
+
+def test_every_redirect_target_serves_that_shell(client):
+    """The map can't point a raw form at the wrong page: each route serves
+    exactly the file it is keyed by."""
+    from api.app import _RAW_HTML_CANONICAL
+    for rel, route in _RAW_HTML_CANONICAL.items():
+        r = client.get(route, follow_redirects=False)
+        assert r.status_code == 200, route
+        assert r.text == (_STATIC / rel).read_text(encoding="utf-8"), (rel, route)
+
+
+def _asgi_get(app, target: str) -> tuple[int, dict]:
+    """GET `target` straight into the ASGI app, unnormalised, the way uvicorn
+    hands a request over (scope `path` is the percent-decoded target, nothing
+    else is done to it). httpx, under TestClient, removes `./` and `../`
+    segments before it sends, so those spellings cannot reach the middleware
+    through it. Returns (status, lower-cased response headers)."""
+    import asyncio
+    from urllib.parse import unquote
+
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+             "method": "GET", "scheme": "http", "path": unquote(target),
+             "raw_path": target.encode("ascii"), "query_string": b"", "root_path": "",
+             "headers": [(b"host", b"testserver")], "client": ("127.0.0.1", 50000),
+             "server": ("testserver", 80)}
+    sent = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(app(scope, receive, send))
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    return start["status"], {k.decode("latin-1"): v.decode("latin-1") for k, v in start["headers"]}
+
+
+@pytest.mark.parametrize("path, raw", [
+    ("/static//signin.html", False),
+    ("/static/./signin.html", True),
+    ("/static/signin.html/", False),
+    ("/static/js/../signin.html", True),
+    ("/static/css/..%2fsignin.html", False),
+    ("/js/..%2fsignin.html", False),
+    ("/signin.html/", False),
+])
+def test_raw_shell_guard_holds_under_every_spelling(client, path, raw):
+    """StaticFiles normpaths its child path and the catch-all resolves it, so
+    `//`, `./`, `../`, a decoded `%2f` and a trailing slash all reach the
+    file; a guard keyed on the exact spelling lets each through
+    (nba-dashboard's static-shell guard, review 3). httpx (under TestClient)
+    removes `./` and `../` segments before it sends, so through it those two
+    arrive as /static/signin.html and pass with no normpath at all (measured
+    2026-11-30); they go to the ASGI app raw instead (`_asgi_get`), and then
+    each of the seven fails without the guard's posixpath.normpath."""
+    if raw:
+        status, headers = _asgi_get(client.app, path)
+    else:
+        r = client.get(path, follow_redirects=False)
+        status, headers = r.status_code, r.headers
+    assert status == 301, (path, status)
+    assert headers["location"] == "/signin"
+
+
+def test_raw_shell_redirect_keeps_the_query(client):
+    r = client.get("/signin.html?next=%2Fpricing", follow_redirects=False)
+    assert r.status_code == 301
+    assert r.headers["location"] == "/signin?next=%2Fpricing"
+    r = client.get("/static/account.html?checkout=success&sku=sport_cfl",
+                   follow_redirects=False)
+    assert r.status_code == 301
+    assert r.headers["location"] == "/account?checkout=success&sku=sport_cfl"
+
+
+@pytest.mark.parametrize("path", [
+    "/static/css/tokens.css", "/static/js/account.js", "/static//js/auth.js",
+    "/js/auth.js", "/robots.txt", "/og-default.png", "/favicon.ico",
+])
+def test_assets_still_serve_by_path(client, path):
+    assert client.get(path, follow_redirects=False).status_code == 200, path

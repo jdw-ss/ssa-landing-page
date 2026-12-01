@@ -7,6 +7,9 @@
   daily `ipl-entitlement-sweep` Cloud Scheduler job runs. See SESSION_LOG
   2026-08-26 "inplayLABS bridge ARMED"; the exact strings are in
   `docs/INPLAYLABS_ONBOARDING.md`.
+  **[Amended 2026-11-30]** The sweep no longer uses `IPL_SWEEP_TOKEN`: see
+  decision 4's amendment (built on branch `backlog-2026-11-30`, NOT deployed;
+  the live revision and scheduler still use the shared secret until then).
 - **Project**: `ssa-landing-page` — the bridge lives ONLY on the apex hub
 - **Driver**: jdw; decisions recorded 2026-08-25
 
@@ -101,6 +104,32 @@ touching six league repos or the Stripe machinery.
    sweep (`POST /partner/inplaylabs/sweep`, shared-secret header) prunes
    lapsed docs so server-side access dies even without a next launch —
    league gates notice within their 60s cache.
+
+   > **[Amended 2026-11-30] The sweep authenticates with Cloud Scheduler OIDC,
+   > not a shared secret** (John: "Move sweep to OIDC first"; built on branch
+   > `backlog-2026-11-30`, NOT deployed). The secret rode in a plaintext
+   > `x-ipl-sweep-token` header on the `ipl-entitlement-sweep` job, and Cloud
+   > Scheduler has no per-job IAM: `roles/cloudscheduler.viewer` on
+   > `golf-data-projects` shows every job's headers, and the pipeline auditor's
+   > C13 needs exactly that role (ssa-pipeline-audit ADR-0008). Now the job
+   > sends a Google-signed OIDC ID token minted as
+   > `ipl-sweep-invoker@golf-data-projects.iam.gserviceaccount.com`, an account
+   > with no role, for the audience
+   > `https://sportsbookscienceanalytics.com/partner/inplaylabs/sweep`, and
+   > `partner.verify_sweep_caller` accepts only that: google-auth's
+   > `verify_oauth2_token` (signature against Google's OAuth2 certs, exp/iat,
+   > audience, issuer) and then its own checks of issuer (`accounts.google.com`
+   > or `https://accounts.google.com`), audience (`IPL_SWEEP_AUDIENCE`), email
+   > (`IPL_SWEEP_INVOKER`) and `email_verified` (the boolean `true`). Anything
+   > else is 401 or 403 and never sweeps; either env var unset is 404. Nothing
+   > secret lives in the scheduler, so the viewer role shows nothing that can
+   > call the route. `./deploy.sh` creates the account if missing (no grant),
+   > sets both env vars and removes the `IPL_SWEEP_TOKEN` binding in the same
+   > deploy, moves the job to OIDC with `--clear-headers`, and fails if the
+   > header is still there afterwards. The Secret Manager secret
+   > `ipl-sweep-token` stays until John deletes it. Rejected: a longer or
+   > rotated secret (still readable by every viewer), and IAM-gating the route
+   > at Cloud Run (the service is public; the apex serves customers).
 
 5. **Replay**: `jti` burned via Firestore transactional create in
    `partner_jti` (doc id = sha256(jti)); losers of the race get the generic

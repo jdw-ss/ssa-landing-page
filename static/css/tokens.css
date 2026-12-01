@@ -120,6 +120,25 @@
   .account-stub-menu { position: fixed; top: 54px; right: 10px; }
 }
 
+/* ── Apex only: the league row's line metrics (2026-11-30) ────────────────
+   The block above is the league block verbatim, and a league page gives it
+   the league <body>'s 14px / line-height 1.5 (DESIGN_SYSTEM.md §2). Apex
+   bodies keep 16px / normal, so the same row measured 37px here against
+   39.5px on a league page (signed out): a 2.5px jump in the sticky row on
+   every apex <-> league move. The row takes the league context itself, so
+   its items size exactly as on a league page while the apex body
+   typography stays as it is. The floor is a league row's tallest item, the
+   15px .active league link at 1.5: an apex page has no active league link,
+   and without it the row stops 1px short. content-box, so the floor is the
+   content height whatever the padding (the apex pages' `*` reset is
+   border-box). */
+.site-nav {
+  font-size: 14px;
+  line-height: 1.5;
+  box-sizing: content-box;
+  min-height: calc(15px * 1.5);
+}
+
 /* ── Skip link (E18, wave 3) — first element of <body>, visually parked
    off-screen until keyboard focus lands on it. Filled control → dark label
    (white on --accent fails AA; DESIGN_SYSTEM.md §1). ─────────────────────── */

@@ -8,7 +8,7 @@ Write an entry at the end of any non-trivial session (anything that produced com
 
 ## 2026-11-30 — Audit tail: raw `.html` paths 301 to their routes, a no-JS note on /signin, Terms/Privacy scope names the apex paths; the inplayLABS sweep moves to Cloud Scheduler OIDC — NOT deployed
 
-**Agent**: claude-opus-5-5 (backlog builder, then the fix pass) | **Branch**: `backlog-2026-11-30` (worktree, not merged) | **Commits**: `d7f57a5` (audit tail), the sweep OIDC commit (fix pass) | **Not deployed**
+**Agent**: claude-opus-5-5 (backlog builder, then the fix pass) | **Branch**: `backlog-2026-11-30` (worktree, not merged) | **Commits**: `d7f57a5` (audit tail), the sweep OIDC commit (fix pass), the header commit (item-14 pass, 2026-12-01) | **Not deployed**
 
 - **Ask**: workspace `ideas.md` short-list item 10, the 2026-09-02 UX-audit tail (John 2026-11-30: "Go ahead and do
   them"). This repo's share is three low-severity apex items, plus E36's "hub EPL-card pipeline-freshness pill" only
@@ -98,6 +98,48 @@ Scheduler has no per-job IAM), shows every job's headers.
 - **Open**: deploy on John's go, BEFORE the pipeline auditor's (its pre-check refuses otherwise). Then the job shows
   `oidcToken` and no header, and the next 04:20 ET run returns 200. Deleting the `ipl-sweep-token` secret is John's
   call (nothing reads it once this is deployed).
+
+**Item-14 pass, 2026-12-01: the header without JavaScript, and its row height** (John 2026-11-30, workspace
+`ideas.md` item 14: "Yes, do them"; 2026-12-01 "Lean finish"). Header markup, `tokens.css` and tests only; no
+billing, auth or route change.
+
+- **No-JS Sign in (2026-12-01)**: the Account control is a `<button>` whose menu is display:none until account.js
+  opens it, so with JavaScript off the header had no way to sign in. All eight header pages end `.nav-right` with
+  nhl-dashboard's `<noscript>` block: hide `.account-stub`, show a `Sign in` `.nav-right-link` to `/signin?next=`
+  the page's own route (`/`, `/pricing`, `/help`, `/terms`, `/privacy`, `/account`; the 404 uses `/account`,
+  /signin's own default). `/signin` only hides the control, since a link there would point at itself.
+- **Row height (2026-12-01)**: the league block in `tokens.css` takes its line metrics from the page body. League
+  bodies are 14px / 1.5 (DESIGN_SYSTEM.md §2) and apex bodies 16px / normal, so the row was 37px here and 39.5px on
+  a league page. An apex-only `.site-nav` rule after the league block sets 14px / 1.5 and a content-box
+  `min-height: calc(15px * 1.5)`, the height of a league row's tallest item (the `.active` league link). Without
+  that floor the apex row measured 38.5px. The apex body typography is unchanged. `tokens.css` is now `?v=7` on all
+  eight pages (main serves 6).
+- **Measured (2026-12-01)**: headless Chromium, fresh loads. Static renders of HEAD (67784b0) on 127.0.0.1:9023
+  and this tree on :9024, with the nhl public shell from its main checkout as the league reference. Every request
+  except 127.0.0.1 and Google Fonts was aborted, and `auth.js` was answered by a stub so the widget settled signed
+  out or signed in.
+  - Row height before → after: no JS 47 → 39.5 (the inert button is gone); signed out 37 → 39.5; signed in
+    51 → 51. The nhl figures are 39.5 / 39.5 / 51 at 375, 414 and 1280px. The difference from nhl is 0.000px on
+    every page at every width and in every state.
+  - `/account` signed out redirects to /signin, as it does in production, so it was measured without JS and
+    signed in only.
+  - Sideways scroll stays at 0 → 0 at 375 and 414 in all three states.
+  - Nothing else moved. Outside the row, 4,074 of 4,119 element boxes are unmoved or shifted by exactly the change
+    in row height. The other 45 are on /404 and /signin, whose `main` fills the viewport: `main` absorbs the
+    change in its height (8), and the card centred in it moves by half the change (37). Inside the row, 918 boxes
+    keep their x and width. Nothing else differs beyond 0.05px of layout rounding, which also shows where the row
+    did not change.
+  - Body typography is 16px / normal before and after.
+  - With JS off, every page except /signin shows `Sign in` (42x16px) with the right `next=`. With JS on, no
+    noscript link renders and the control is never hidden.
+  - Not measured: the opened Account menu. Its items now inherit line-height 1.5, as they do on league pages.
+- **Tests (2026-12-01)**: new `tests/test_header_chrome.py` (11) covers every header page listed, each
+  page's noscript block, the `.site-nav` rule and one `tokens.css?v=` across the pages, behind a fail-closed
+  socket tripwire. `tests/test_pricing_static.py` now picks the ladder by its `catalog-status` line, because the
+  header block comes first. Revert-fails, each file restored byte for byte: the eight pages at HEAD fail 8;
+  `tokens.css` at HEAD fails the rule test; `signin.html` alone back on `?v=6` fails the parity test; the old
+  pricing helper fails against the new `pricing.html`. Suite: 246 passed (235 + 11).
+- **Open**: deploy with the rest of this branch on John's go.
 
 ---
 

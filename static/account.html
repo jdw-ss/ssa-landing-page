@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/tokens.css?v=6">
+    <link rel="stylesheet" href="/static/css/tokens.css?v=7">
     <script>
         if (location.hostname.startsWith("www.")) {
             location.replace(location.protocol + "//" + location.hostname.slice(4) +
@@ -195,6 +195,14 @@
                     <a class="item" href="/pricing">View pricing</a>
                 </div>
             </div>
+            <noscript>
+                <!-- Without JS the Account button is inert (its menu above is
+                     display:none until account.js opens it); hide it and
+                     surface the sign-in link directly. Pricing is already a
+                     static link in this row. -->
+                <style>.account-stub { display: none; }</style>
+                <a class="nav-right-link" href="/signin?next=%2Faccount">Sign in</a>
+            </noscript>
         </div>
     </nav>
 

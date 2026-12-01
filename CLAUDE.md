@@ -122,8 +122,8 @@ cd '/Users/johnwilson/Claude Projects/ssa-landing-page' && \
   python3 -m uvicorn api.app:app --reload --host 127.0.0.1 --port 8085
 ```
 
-**Tests**: `FIREBASE_PROJECT_ID=ssa-auth-71d16 python3.13 -m pytest -q` (235 on
-2026-11-30 after the sweep's OIDC switch; the node-based `tests/js/*` run inside pytest). The value is
+**Tests**: `FIREBASE_PROJECT_ID=ssa-auth-71d16 python3.13 -m pytest -q` (246 on
+2026-12-01 after the header's no-JS Sign in and row-height pass; the node-based `tests/js/*` run inside pytest). The value is
 public (`api/app.py` defaults the auth proxy host to it). Without it in the environment,
 `test_partner_launch.py::test_routes_registered_and_fail_closed` fails with a
 500, because the launch route initializes firebase_admin before it verifies
@@ -282,11 +282,28 @@ update path sets only the auth token and clears the headers). This section read 
   sends `./` and `../` straight into the ASGI app (`_asgi_get`): httpx, under
   TestClient, removes those segments before sending, so through it they
   passed even with `posixpath.normpath` deleted (measured 2026-11-30).
-- **`/signin` has two `<noscript>` blocks (2026-11-30).** One in `<head>` hides
+- **`/signin` has three `<noscript>` blocks (2026-11-30; the header's 2026-12-01).** One in `<head>` hides
   `#state-loading`, and one in the card says sign-in needs JavaScript, with
   links to /pricing and /help (both work without it). Without them a no-JS
   visitor saw "Checking your session…" forever. Pinned by
-  `tests/test_signin_and_legal_static.py`.
+  `tests/test_signin_and_legal_static.py`. The header's block only hides the
+  inert Account control: a Sign in link there would link to itself.
+- **Every header page offers Sign in without JavaScript, and the header row is
+  the league row's height (2026-12-01, John's item 14).** The `.account-stub`
+  menu is display:none until account.js opens it, so it is not a no-JS
+  fallback. Each page's `.nav-right` ends with nhl-dashboard's `<noscript>`
+  block: it hides the stub and links `/signin?next=` back to the page's own
+  route (the 404 uses `/account`). The league block in `static/css/tokens.css`
+  takes its line metrics from the body: 14px / 1.5 on a league page
+  (DESIGN_SYSTEM.md §2), 16px / normal here, so the apex row was 37px against
+  39.5px. An apex-only `.site-nav` rule after that block gives the row 14px /
+  1.5 and a content-box `min-height: calc(15px * 1.5)`, the league row's
+  tallest item (the `.active` league link, which no apex page has). Without
+  the floor the row is 38.5px. Do not move those line metrics onto `body`: the
+  apex body typography stays 16px / normal. Measured equal to the nhl public
+  shell, 0.000px apart: 39.5px with JS off and signed out, 51px signed in. A
+  new header page goes into `HEADER_PAGES` in `tests/test_header_chrome.py`,
+  which pins the blocks, the rule and one `tokens.css?v=` across the pages.
 - **`/og-default.png` is served from the ROOT, not `/static/`** — twelve shells
   across ten repos hardcode the absolute apex URL for `og:image` /
   `twitter:image` / the schema.org Organization logo. Moving or renaming it
@@ -329,6 +346,8 @@ update path sets only the auth token and clears the headers). This section read 
   cannot read `/api/billing/catalog`, so whenever prices change
   (`LAUNCH_PRICE_CENTS` in `api/entitlements.py`), update the `<noscript>`
   block in `static/pricing.html` in the same commit or it quotes stale prices.
+  The ladder is the `<noscript>` holding the `catalog-status` line, and the
+  header's no-JS Sign in block (2026-12-01) comes before it on the page.
   Pinned since 2026-10-14 by `tests/test_pricing_static.py`: every sport label
   and every `LAUNCH_PRICE_CENTS` amount must appear in the block, and no amount
   in the block may be absent from the table.

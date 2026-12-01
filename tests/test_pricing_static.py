@@ -22,9 +22,12 @@ from api import entitlements as ent  # noqa: E402
 
 def _noscript_text() -> str:
     html = (STATIC_DIR / "pricing.html").read_text(encoding="utf-8")
-    m = re.search(r"<noscript>(.*?)</noscript>", html, re.S)
-    assert m, "/pricing lost its <noscript> ladder"
-    body = re.sub(r"<!--.*?-->", "", m.group(1), flags=re.S)
+    # The ladder is the <noscript> carrying the catalog-status line; the
+    # header's no-JS Sign in block (2026-11-30) is another one, earlier.
+    blocks = [b for b in re.findall(r"<noscript>(.*?)</noscript>", html, re.S)
+              if 'class="catalog-status"' in b]
+    assert len(blocks) == 1, "/pricing lost its <noscript> ladder"
+    body = re.sub(r"<!--.*?-->", "", blocks[0], flags=re.S)
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)).strip()
 
 

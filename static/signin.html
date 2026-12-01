@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/tokens.css?v=6">
+    <link rel="stylesheet" href="/static/css/tokens.css?v=7">
     <!-- No JavaScript, no sign-in: the session check and the Google popup are
          both script, so the card's only visible line used to read "Checking
          your session…" forever. Hide it; the card's own <noscript> says why. -->
@@ -195,6 +195,14 @@
                     <a class="item" href="/pricing">View pricing</a>
                 </div>
             </div>
+            <noscript>
+                <!-- Without JS the Account button is inert (its menu above is
+                     display:none until account.js opens it), so hide it. No
+                     Sign in link here: this IS the sign-in page, so it would
+                     only link to itself, and the card's own <noscript> says
+                     why signing in needs JavaScript. -->
+                <style>.account-stub { display: none; }</style>
+            </noscript>
         </div>
     </nav>
 

@@ -303,6 +303,9 @@ NBA switch-on record); the only conflict was this file, both entries kept. Suite
   lists the five paid features, `partner_skus` `[]` signed out, empty POSTs to `/launch` and `/launch-test` still 422,
   and the live `/pricing` NBA card shows the Late Game line. Rollback: `gcloud run services update-traffic
   ssa-landing --to-revisions=ssa-landing-00045-pnh=100 --region=us-east1 --project=golf-data-projects`.
+  **Superseded** (2026-12-02): `00045-pnh` predates the `00048-v4g` OIDC sweep and binds the deleted
+  `ipl-sweep-token`, so this traffic move would need the secret recreated and the job's header restored; see the
+  12-02 entries above.
 
 - **Ask**: put the public NBA model on inplayLABS the way NFL/NCAAF went. John's rulings (2026-11-27): NBA only
   (NHL later, after its own readiness check); same commercial terms as the NFL/NCAAF tools; flip `IPL_TOOL_MAP` only

@@ -6,6 +6,20 @@ Write an entry at the end of any non-trivial session (anything that produced com
 
 ---
 
+## 2026-12-02 — inplayLABS lists the NBA tool in production
+
+**Agent**: claude-opus-5-5 | **Branch**: `main` | **Commits**: `aa2fb63` (the 11-27 entry's `00045-pnh` traffic
+rollback marked superseded), this one (docs only) | **Deployed**: nothing
+
+- **Listed**: John reported 2026-12-02 (~21:43Z) that inplayLABS has listed `ssa-nba-model` in production; the
+  exact listing time is theirs. Nothing to change on our side: the shared `IPL_TOOL_MAP` has accepted production-lane
+  `ssa-nba-model` launches since the 12-01 flip.
+- **Logs at 21:43Z** (read-only, last 2 days): one NBA launch, the 05:25:56Z test-lane one; no production NBA launch
+  yet; one production NCAAF launch at 20:24:33Z (7-day `ipl_` grant), so the production lane works on `00048-v4g`.
+- **Changed**: `docs/INPLAYLABS_ONBOARDING.md` records the listing and the next signal.
+- **Open**: the first production-lane `ipl launch ok: tool=ssa-nba-model` (an `ipl_` uid, `/launch`); NHL stays
+  parked until its own partner readiness check (John, 2026-11-27).
+
 ## 2026-12-02 — Docs correction: the `ipl-sweep-token` rollback range is 00028-qbb to 00047-d6v, not 00045-00047
 
 **Agent**: claude-opus-5-5 (workflow subagent, corrections to the hub doc pass after an independent check) |

@@ -150,9 +150,14 @@ deleted 2026-12-02; see the hub `CLAUDE.md` → Deploy.)
 on `ssa-landing-00048-v4g`, and the hub logged `ipl grant:
 uid=ipltest_… slug=nba tool=ssa-nba-model window=1d` (05:25:55Z) then `ipl
 launch ok: tool=ssa-nba-model` (05:25:56Z). It passed the exact claim checks,
-so it carried the production values our answer asked for. Next: the first
-production-lane launch (`/launch`, an `ipl_` uid, 7-day window) once they
-list the staged production row.
+so it carried the production values our answer asked for.
+
+**Listed in production** (John, 2026-12-02, reported ~21:43Z; their exact
+listing time is not known to us). No production-lane NBA launch yet at
+21:43Z (the only production launch that day was NCAAF, 20:24Z). Next
+signal: the first `ipl launch ok: tool=ssa-nba-model` with an `ipl_` uid
+on `/launch` (7-day window); a 403 there names the failing check in the
+hub logs.
 
 John's decisions (2026-11-27): NBA only (NHL later, after its own partner
 readiness check); same commercial terms as the NFL/NCAAF tools; flip our

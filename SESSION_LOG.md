@@ -6,6 +6,31 @@ Write an entry at the end of any non-trivial session (anything that produced com
 
 ---
 
+## 2026-12-02 — Docs: the first NBA launch, the first scheduled OIDC sweep and the `ipl-sweep-token` deletion recorded; rollback notes corrected
+
+**Agent**: claude-opus-5-5 (workflow subagent of the SSA hub's doc pass; John 2026-12-02: "Go ahead and fix all the
+docs") | **Branch**: `main` | **Commits**: this one (docs and a `deploy.sh` comment only)
+
+- **First inplayLABS NBA launch, test lane** (service logs, read-only): `POST /partner/inplaylabs/launch-test` 303 at
+  2026-12-02 05:25:48Z on `00048-v4g`; `ipl grant: uid=ipltest_… slug=nba tool=ssa-nba-model window=1d (holds nba)`
+  05:25:55Z; `ipl launch ok: tool=ssa-nba-model` 05:25:56Z. No refusal logged since the flip. It passed the exact
+  aud / tool_id / entitlement checks, so it carried the production values. **Next signal**: the first PRODUCTION-lane
+  launch (`/launch`, an `ipl_` uid, 7-day window) once inplayLABS lists the staged production row.
+- **First scheduled OIDC sweep**: `POST /partner/inplaylabs/sweep` 200 at 2026-12-02 09:20:06Z (user agent
+  Google-Cloud-Scheduler), `ipl sweep: 0 entitlements pruned, 0 lapsed slugs dropped, 1 jti pruned` at 09:20:09Z.
+  The job reads back ENABLED, OIDC as `ipl-sweep-invoker`, header names `User-Agent` only.
+- **`api/partner.py:52` drift, closed**: `67784b0` (2026-11-30) rewrote the config line that claimed deploy.sh
+  sanity-checks the IPL keys; it is an ancestor of the merge `e4e62db`, live in `00048-v4g`.
+- **`ipl-sweep-token` deleted** 2026-12-02 19:59:26Z (Admin Activity audit log, `DeleteSecret`; John: "Delete the
+  token if it's not needed"). `gcloud secrets list` in `golf-data-projects` no longer shows it. `00048-v4g` binds only
+  the two Stripe secrets; `00045-pnh`, `00046-f6b` and `00047-d6v` still bind `IPL_SWEEP_TOKEN` from
+  `ipl-sweep-token:latest`, so a traffic rollback to any of them needs the secret recreated with a new value and the
+  job's header restored.
+- **Changed**: CLAUDE.md (Schedules row, inplayLABS connection, Deploy's OIDC bullet, the sweep gotcha);
+  `docs/INPLAYLABS_ONBOARDING.md` (the NBA rollback is env-only now, since a traffic move to `00046-f6b` would undo the
+  OIDC sweep; the first launch); ADR-0002's amendment; the `deploy.sh` comment that called the deletion John's call;
+  and the open / rollback lines of the 12-01 and 11-30 entries below.
+
 ## 2026-12-01 — NBA switched on for inplayLABS: `IPL_TOOL_MAP` gains `ssa-nba-model` — LIVE `ssa-landing-00047-d6v`
 
 **Agent**: claude-opus-5-5 | **Branch**: `main` | **Commits**: this one (fixture + docs) | **Deployed** `ssa-landing-00047-d6v`, env-only (John: "Flip it")
@@ -27,8 +52,13 @@ Write an entry at the end of any non-trivial session (anything that produced com
   not-available list); the onboarding doc's addendum records their reply, our answer and the switch-on; the
   workspace `ssa-landing-partner` launch config's map gains `ssa-nba-model`.
 - **Rollback**: `gcloud run services update-traffic ssa-landing --to-revisions=ssa-landing-00046-f6b=100 --region=us-east1 --project=golf-data-projects`.
+  **Superseded** (2026-12-02): since `00048-v4g` that would undo the sweep's OIDC move, and `00046-f6b` binds the
+  `ipl-sweep-token` secret deleted 2026-12-02. Roll the map back env-only instead: re-run the `--update-env-vars`
+  command in `docs/INPLAYLABS_ONBOARDING.md` with the three-tool value, on top of the live revision.
 - **Open**: the first real `ipl launch ok: tool=ssa-nba-model` (inplayLABS runs the test-lane launch once John sends
   the reply); `api/partner.py:52` doc-vs-code drift (deploy.sh does not sanity-check the IPL keys) still not fixed.
+  **Both closed** (2026-12-02): the launch came 2026-12-02 05:25Z on the test lane (see the top entry), and the
+  `partner.py` docstring was fixed by `67784b0`, merged in `e4e62db` and live in `00048-v4g`.
 
 ## 2026-11-30 — Audit tail: raw `.html` paths 301 to their routes, a no-JS note on /signin, Terms/Privacy scope names the apex paths; the inplayLABS sweep moves to Cloud Scheduler OIDC — DEPLOYED 2026-12-01 `ssa-landing-00048-v4g`
 
@@ -121,7 +151,8 @@ Scheduler has no per-job IAM), shows every job's headers.
   `scripts/sso-signer-check.sh`: PASS on the main checkouts and, via `SSA_WORKSPACE`, on this worktree.
 - **Open**: deploy on John's go, BEFORE the pipeline auditor's (its pre-check refuses otherwise). Then the job shows
   `oidcToken` and no header, and the next 04:20 ET run returns 200. Deleting the `ipl-sweep-token` secret is John's
-  call (nothing reads it once this is deployed).
+  call (nothing reads it once this is deployed). **All done**: deployed 2026-12-01 (`00048-v4g`, below), the first
+  scheduled run answered 200 on 2026-12-02 09:20:06Z, and the secret was deleted 2026-12-02 19:59:26Z.
 
 **Item-14 pass, 2026-12-01: the header without JavaScript, and its row height** (John 2026-11-30, workspace
 `ideas.md` item 14: "Yes, do them"; 2026-12-01 "Lean finish"). Header markup, `tokens.css` and tests only; no
@@ -210,10 +241,13 @@ NBA switch-on record); the only conflict was this file, both entries kept. Suite
   `ssa-landing-00048-v4g` at 100%, image `sha256:58a633d70fab606f8414bfba8e3a59e824ab114190b1036d2f59344eb55ad29a`.
   It created `ipl-sweep-invoker@golf-data-projects` (no project role, empty account policy). Env: 28 → 30 literal
   names (`IPL_SWEEP_AUDIENCE`, `IPL_SWEEP_INVOKER`), secret refs 3 → 2 (`IPL_SWEEP_TOKEN` unbound), `IPL_TOOL_MAP`
-  still the four tools, config sanity silent. The `ipl-sweep-token` secret itself is untouched.
+  still the four tools, config sanity silent. The `ipl-sweep-token` secret itself is untouched (deleted 2026-12-02,
+  see the top entry).
 - **Rollback**: `gcloud run services update-traffic ssa-landing --to-revisions=ssa-landing-00047-d6v=100
   --region=us-east1 --project=golf-data-projects`. `00047-d6v` accepts only the retired header and the job now sends
-  OIDC, so a rollback also needs the job's header back, or the daily sweep is refused until it is.
+  OIDC, so a rollback also needs the job's header back, or the daily sweep is refused until it is. **Since 2026-12-02**
+  the `ipl-sweep-token` secret is deleted and `00045-pnh`, `00046-f6b` and `00047-d6v` all bind it, so this rollback
+  first needs the secret recreated with a new value, and the header restored with that value.
 - **Smoke**: deploy.sh's apex, www and `/api/health` 200. `/pricing`, `/help`, `/terms`, `/privacy`, `/signin`,
   `/account`, `/api/billing/catalog` (`show_prices` + `billing_configured` true, 8 catalog entries), `/robots.txt`,
   `/sitemap.xml`, `/og-default.png`, `/favicon.ico`, `/nba/` and `/nfl/` 200; www 301s to the apex; both launch
@@ -232,7 +266,8 @@ NBA switch-on record); the only conflict was this file, both entries kept. Suite
   scroll. `/pricing.html` 301s to `/pricing`, `/static/signin.html?next=%2Fpricing` to `/signin?next=%2Fpricing`,
   `/404.html` is 404.
 - **Open**: the first scheduled OIDC run (04:20 ET, 2026-12-02 09:20Z); deleting the `ipl-sweep-token` secret (John's
-  call).
+  call). **Both done 2026-12-02** (see the top entry): the run answered 200 at 09:20:06Z, and the secret was deleted
+  at 19:59:26Z.
 
 ---
 

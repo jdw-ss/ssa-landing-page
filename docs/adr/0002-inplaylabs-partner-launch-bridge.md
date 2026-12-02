@@ -128,7 +128,9 @@ touching six league repos or the Stripe machinery.
    > sets both env vars and removes the `IPL_SWEEP_TOKEN` binding in the same
    > deploy, moves the job to OIDC with `--clear-headers`, and fails if the
    > header is still there afterwards. The Secret Manager secret
-   > `ipl-sweep-token` stays until John deletes it. Rejected: a longer or
+   > `ipl-sweep-token` was deleted 2026-12-02 (John: "Delete the token if it's
+   > not needed"); the first scheduled OIDC run, 2026-12-02 09:20Z, answered
+   > 200. Rejected: a longer or
    > rotated secret (still readable by every viewer), and IAM-gating the route
    > at Cloud Run (the service is public; the apex serves customers).
 

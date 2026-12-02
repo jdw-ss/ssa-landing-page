@@ -112,7 +112,7 @@ live endpoints before activation.
 
 ---
 
-## NBA registration addendum (2026-11-27) — SENT; switched on 2026-12-01
+## NBA registration addendum (2026-11-27) — SENT; switched on 2026-12-01; first test-lane launch 2026-12-02
 
 **Their reply (2026-12-01)**: `ssa-nba-model` registered on their test lane
 (aud `ssa-nba-model`, test issuer and key unchanged, posting to
@@ -139,10 +139,20 @@ names and secret refs unchanged, only `IPL_TOOL_MAP` changed (the three
 existing entries identical), both lanes still 422 on an empty POST. The map
 is shared by both lanes, so the production lane accepts `ssa-nba-model` from
 the same moment; inplayLABS's unlisted production row is the gate there.
-Rollback: `gcloud run services update-traffic ssa-landing
---to-revisions=ssa-landing-00046-f6b=100 --region=us-east1
---project=golf-data-projects` (or re-run the command with the three-tool
-value).
+Rollback: re-run the command below with the three-tool value, an env-only
+revision on top of the live one. (Until 2026-12-01 23:03Z this said to move
+traffic back to `ssa-landing-00046-f6b`. Since `ssa-landing-00048-v4g` that
+would also undo the sweep's OIDC move, and `00046-f6b` and `00047-d6v` bind
+the `ipl-sweep-token` secret, deleted 2026-12-02; see the hub `CLAUDE.md` →
+Deploy.)
+
+**First launch, 2026-12-02 05:25Z, test lane**: `/launch-test` answered 303
+on `ssa-landing-00048-v4g`, and the hub logged `ipl grant:
+uid=ipltest_… slug=nba tool=ssa-nba-model window=1d` (05:25:55Z) then `ipl
+launch ok: tool=ssa-nba-model` (05:25:56Z). It passed the exact claim checks,
+so it carried the production values our answer asked for. Next: the first
+production-lane launch (`/launch`, an `ipl_` uid, 7-day window) once they
+list the staged production row.
 
 John's decisions (2026-11-27): NBA only (NHL later, after its own partner
 readiness check); same commercial terms as the NFL/NCAAF tools; flip our
@@ -208,7 +218,8 @@ gcloud run services update ssa-landing --region=us-east1 --project=golf-data-pro
 Rollback is the same command with the three-tool value. Verify: the new
 revision at 100%, `IPL_TOOL_MAP` parses to four keys, the env-name list
 unchanged otherwise, empty POSTs to `/launch` and `/launch-test` still 422,
-and the first `ipl launch ok: tool=ssa-nba-model` line in the hub logs. In
+and the first `ipl launch ok: tool=ssa-nba-model` line in the hub logs (seen
+2026-12-02 05:25:56Z, test lane; see "First launch" above). In
 the same pass: add `ssa-nba-model` to `tests/test_partner_billing_guard.py`'s
 `TOOL_MAP` / `IPL_SKUS` and move "NBA Package" from its not-available list to
 available, update this doc (drop PENDING) and the hub `CLAUDE.md` Partner

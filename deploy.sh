@@ -140,8 +140,8 @@ echo "── Deploying ${SERVICE} from source to ${REGION} ──"
 # --update-env-vars, NEVER --set-env-vars (bootstrap step 4): the sweep's
 # audience and invoker join the existing env. --remove-secrets drops the
 # retired IPL_SWEEP_TOKEN binding (a no-op once it is gone). The Secret
-# Manager secret ipl-sweep-token itself is left in place: deleting it is
-# John's call.
+# Manager secret ipl-sweep-token itself was deleted 2026-12-02 (John:
+# "Delete the token if it's not needed"); nothing here reads it.
 gcloud run deploy "${SERVICE}" \
   --source=. \
   --region="${REGION}" \

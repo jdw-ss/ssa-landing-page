@@ -169,7 +169,7 @@ detail.
 
 | Job | Cadence | Target | Auth |
 |-----|---------|--------|------|
-| `ipl-entitlement-sweep` (us-east1, `golf-data-projects`) | daily 04:20 America/New_York (`20 4 * * *`) | `POST https://sportsbookscienceanalytics.com/partner/inplaylabs/sweep` | Google-signed OIDC ID token as `ipl-sweep-invoker@golf-data-projects.iam.gserviceaccount.com` (no roles), audience = that URL. Built 2026-11-30, LIVE since the 2026-12-01 deploy (`ssa-landing-00048-v4g`): the job sends no `x-ipl-sweep-token` header, and a manual run at 23:04Z returned 200 |
+| `ipl-entitlement-sweep` (us-east1, `golf-data-projects`) | daily 04:20 America/New_York (`20 4 * * *`) | `POST https://sportsbookscienceanalytics.com/partner/inplaylabs/sweep` | Google-signed OIDC ID token as `ipl-sweep-invoker@golf-data-projects.iam.gserviceaccount.com` (no roles), audience = that URL. Built 2026-11-30, LIVE since the 2026-12-01 deploy (`ssa-landing-00048-v4g`): the job sends no `x-ipl-sweep-token` header, a manual run at 23:04Z returned 200, and the first scheduled run (2026-12-02 09:20:06Z) returned 200 (`ipl sweep: 0 entitlements pruned, 0 lapsed slugs dropped, 1 jti pruned`) |
 
 Created by `./deploy.sh` (describe-else-create, so a hand-tuned cadence survives deploys; the
 update path sets only the auth token and clears the headers). This section read "None" from
@@ -186,6 +186,13 @@ update path sets only the auth token and clears the headers). This section read 
   2026-08-26: prod iss `https://tracker.inplaylabs.io/` (trailing slash
   significant), test iss `.../test`, JWKS on their Supabase functions host —
   exact strings in `docs/INPLAYLABS_ONBOARDING.md`.
+  **The first NBA launch** (`ssa-nba-model`, in the map since `00047-d6v`) came
+  on the TEST lane, 2026-12-02 05:25Z on `00048-v4g`: `/launch-test` answered
+  303, logging `ipl grant: uid=ipltest_… slug=nba tool=ssa-nba-model window=1d`
+  then `ipl launch ok: tool=ssa-nba-model`. It passed the exact claim checks,
+  so it carried the production values (their `-dev` tile would 403). **Next
+  signal**: the first PRODUCTION-lane launch (`/launch`, an `ipl_` uid, 7-day
+  window) once inplayLABS lists the staged production row.
   Partner members are synthetic `ipl_*` Firebase uids with time-boxed
   entitlements (`source: inplaylabs`, 7-day window) — see the gotcha.
   `/sweep` is not theirs: only our own Cloud Scheduler job calls it (see
@@ -210,12 +217,21 @@ update path sets only the auth token and clears the headers). This section read 
   (create path: the same OIDC flags, no header); (4) reads the job back and exits 1
   if an `x-ipl-sweep-token` header is still there (presence only, value never
   printed) or the OIDC account / audience differ. The Secret Manager secret
-  `ipl-sweep-token` is left in place: nothing reads it after this deploy, and
-  deleting it is John's call. Verify after: the job's `httpTarget` shows
+  `ipl-sweep-token` was **DELETED 2026-12-02 19:59:26Z** (Admin Activity audit
+  log; John: "Delete the token if it's not needed"), after a read-only check
+  found nothing live that reads it: `00048-v4g` binds no `IPL_SWEEP_TOKEN`, the
+  job sends OIDC with no header, and this script only `--remove-secrets` the
+  binding. **Rollback consequence**: `00045-pnh`, `00046-f6b` and `00047-d6v` all
+  still bind `IPL_SWEEP_TOKEN` from `ipl-sweep-token:latest`, so moving traffic
+  to any of them first needs the secret recreated (with a new value) AND the
+  job's `x-ipl-sweep-token` header restored with that value, which reopens the
+  exposure the OIDC move closed. Verify after: the job's `httpTarget` shows
   `oidcToken` and no header, and the next 04:20 ET run returns 200 (Cloud
   Scheduler's last-attempt status, or the app's `ipl sweep:` log line). Verified
   2026-12-01: that read-back, plus a manual `gcloud scheduler jobs run` at 23:04Z
   answered 200 on `00048-v4g` ("0 entitlements pruned"), and anonymous POSTs 401.
+  The first scheduled run, 2026-12-02 09:20:06Z, answered 200 too ("0 entitlements
+  pruned, 0 lapsed slugs dropped, 1 jti pruned").
 - **Deploy ORDER with `ssa-pipeline-audit`** (satisfied 2026-12-01: `00048-v4g`
   cleared the header): this repo FIRST. The auditor's next
   `./deploy.sh` grants its SA `roles/cloudscheduler.viewer` on `golf-data-projects`
@@ -545,7 +561,8 @@ update path sets only the auth token and clears the headers). This section read 
   expired / wrong-audience or -issuer token, and a cert-fetch failure) or 403 (a
   valid Google token for another account); the log line says which, never the
   token. Either env var unset = 404 (dormant). The `x-ipl-sweep-token` path is
-  gone, so the old secret is no credential. Why: Cloud Scheduler has no per-job
+  gone, so the old secret was no credential, and it was deleted 2026-12-02 (see
+  Deploy for what that means for a rollback). Why: Cloud Scheduler has no per-job
   IAM, so `roles/cloudscheduler.viewer` on `golf-data-projects` showed that
   plaintext header to every holder, the pipeline auditor's C13 grant included.
   `./deploy.sh` sets both env vars and the scheduler's `--oidc-token-audience`

@@ -140,11 +140,11 @@ existing entries identical), both lanes still 422 on an empty POST. The map
 is shared by both lanes, so the production lane accepts `ssa-nba-model` from
 the same moment; inplayLABS's unlisted production row is the gate there.
 Rollback: re-run the command below with the three-tool value, an env-only
-revision on top of the live one. (Until 2026-12-01 23:03Z this said to move
-traffic back to `ssa-landing-00046-f6b`. Since `ssa-landing-00048-v4g` that
-would also undo the sweep's OIDC move, and `00046-f6b` and `00047-d6v` bind
-the `ipl-sweep-token` secret, deleted 2026-12-02; see the hub `CLAUDE.md` →
-Deploy.)
+revision on top of the live one. (Until 2026-12-02 this said to move traffic
+back to `ssa-landing-00046-f6b`. That stopped being a safe rollback at
+2026-12-01 23:03Z, when `ssa-landing-00048-v4g` moved the sweep to OIDC, and
+every earlier revision back to `00028-qbb` binds the `ipl-sweep-token` secret
+deleted 2026-12-02; see the hub `CLAUDE.md` → Deploy.)
 
 **First launch, 2026-12-02 05:25Z, test lane**: `/launch-test` answered 303
 on `ssa-landing-00048-v4g`, and the hub logged `ipl grant:

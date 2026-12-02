@@ -221,11 +221,14 @@ update path sets only the auth token and clears the headers). This section read 
   log; John: "Delete the token if it's not needed"), after a read-only check
   found nothing live that reads it: `00048-v4g` binds no `IPL_SWEEP_TOKEN`, the
   job sends OIDC with no header, and this script only `--remove-secrets` the
-  binding. **Rollback consequence**: `00045-pnh`, `00046-f6b` and `00047-d6v` all
-  still bind `IPL_SWEEP_TOKEN` from `ipl-sweep-token:latest`, so moving traffic
-  to any of them first needs the secret recreated (with a new value) AND the
-  job's `x-ipl-sweep-token` header restored with that value, which reopens the
-  exposure the OIDC move closed. Verify after: the job's `httpTarget` shows
+  binding. **Rollback consequence**: every revision before `00048-v4g`, back to
+  `00028-qbb` (2026-08-26, when the partner bridge was armed), still binds
+  `IPL_SWEEP_TOKEN` from `ipl-sweep-token:latest`: 20 revisions (`gcloud run
+  revisions describe`, 2026-12-02). Moving traffic to any of them first needs the
+  secret recreated (with a new value) AND the job's `x-ipl-sweep-token` header
+  restored with that value, which reopens the exposure the OIDC move closed.
+  Revisions before `00028-qbb` bind no `IPL_SWEEP_TOKEN`; they predate the
+  bridge's arming. Verify after: the job's `httpTarget` shows
   `oidcToken` and no header, and the next 04:20 ET run returns 200 (Cloud
   Scheduler's last-attempt status, or the app's `ipl sweep:` log line). Verified
   2026-12-01: that read-back, plus a manual `gcloud scheduler jobs run` at 23:04Z

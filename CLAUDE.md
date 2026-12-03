@@ -21,11 +21,13 @@ months) sell since 2026-10-14 (rev `ssa-landing-00045-pnh`; the live bootstrap
 minted products `prod_VRP7H1DhV3DmZB` / `prod_VRP75FD5WYBJP0` with lookup keys
 `sport_nba_*` / `sport_nhl_*`, the four `STRIPE_PRICE_SPORT_N{BA,HL}[_6MO]` envs
 went on the service as rev 00044 before the code deploy); Soccer is the only
-coming-soon league. **Live revision**: `ssa-landing-00048-v4g` (2026-12-01, `e4e62db`,
+coming-soon league. **Live revision**: `ssa-landing-00049-gsf` (2026-12-03, `98b2075`, the
+inplayLABS resume hop, ADR-0002 decision 10; env and secret refs unchanged). Before it
+`ssa-landing-00048-v4g` (2026-12-01, `e4e62db`,
 the backlog-2026-11-30 merge: raw `.html` 301s, no-JS Sign in, HEAD on page routes,
 theme-color + `color-scheme: dark`, the sweep on Cloud Scheduler OIDC; env carried over
 plus `IPL_SWEEP_AUDIENCE` / `IPL_SWEEP_INVOKER`, `IPL_SWEEP_TOKEN` unbound). The revision
-before it, `ssa-landing-00047-d6v` (2026-12-01, env-only on the `920e321` image of
+before that, `ssa-landing-00047-d6v` (2026-12-01, env-only on the `920e321` image of
 `00046-f6b`), gave `IPL_TOOL_MAP` `ssa-nba-model`, so inplayLABS sells four tools: NFL,
 NCAAF, CFL, NBA. All-Access stayed at
 $299.99 (John: no increase, nobody migrated), which makes it half the six-sport
@@ -35,11 +37,11 @@ fallback for `show_prices: false`, which production never hits. It is not
 no-JS markup: no-JS visitors get the `<noscript>` ladder with real prices.
 The launch-gate gotcha below covers this.
 
-**Built 2026-12-03, NOT deployed** (branch `ipl-launch-keeps-member`): an
+**Since 2026-12-03 (`ssa-landing-00049-gsf`; John: "Yes, deploy it")** an
 inplayLABS launch keeps the browser's own member session when it already
 covers the launched sport, through a one-time resume hop, and /signin +
 /pricing explain the way back from a partner session (ADR-0002 decision 10;
-see the resume-hop gotcha). The deploy waits on John's go.
+see the resume-hop gotcha).
 
 **Since 2026-08-26 this service is also the DEFAULT BACKEND of the apex front
 door** — one global ALB (`34.160.208.32`) fronting the whole family. The hub's
@@ -211,7 +213,7 @@ update path sets only the auth token and clears the headers). This section read 
   window) once inplayLABS lists the staged production row.
   Partner members are synthetic `ipl_*` Firebase uids with time-boxed
   entitlements (`source: inplaylabs`, 7-day window) — see the gotcha.
-  Since 2026-12-03 (branch `ipl-launch-keeps-member`, NOT deployed) a verified
+  Since 2026-12-03 (`ssa-landing-00049-gsf`) a verified
   launch answers 303 to our own `GET /partner/inplaylabs/resume`, which sets
   or keeps the session and 303s to the tool (ADR-0002 decision 10). Nothing
   changes on their side: same URLs, form field and status codes.
@@ -261,6 +263,11 @@ update path sets only the auth token and clears the headers). This section read 
   (C13), which shows every job's headers, so its pre-check refuses to run while
   `ipl-entitlement-sweep` still carries `x-ipl-sweep-token` (John, 2026-11-30: "Move
   sweep to OIDC first").
+- **Rolling back the resume hop** (`ssa-landing-00049-gsf`, 2026-12-03): `gcloud run services
+  update-traffic ssa-landing --to-revisions=ssa-landing-00048-v4g=100 --region=us-east1
+  --project=golf-data-projects`. `00048-v4g` has the same env, secret refs and OIDC sweep,
+  so nothing else has to move. It brings back the launch that replaces a member's own
+  session, and its sweep leaves `partner_resume` docs in place (each is dead after 120 s).
 - **One-time paywall bootstrap**: `./deploy.sh bootstrap` prints the exact
   steps (Firestore create, IAM grants, Firebase authorizedDomains + OAuth
   redirect URI, envs, Stripe products/webhook). Steps 3's redirect-URI add is
@@ -329,7 +336,7 @@ update path sets only the auth token and clears the headers). This section read 
   sends `./` and `../` straight into the ASGI app (`_asgi_get`): httpx, under
   TestClient, removes those segments before sending, so through it they
   passed even with `posixpath.normpath` deleted (measured 2026-11-30).
-- **Page routes answer HEAD (2026-12-01; LIVE in `ssa-landing-00048-v4g`).** FastAPI's `@app.get` registers GET
+- **Page routes answer HEAD (2026-12-01; LIVE since `ssa-landing-00048-v4g`).** FastAPI's `@app.get` registers GET
   alone (Starlette's own `Route` adds HEAD, FastAPI's `APIRoute` does not), so every page answered
   HEAD with 405, live and locally (live `/`, `/pricing`, `/signin`: HEAD 405, GET 200, measured
   2026-12-01), and an uptime monitor or link checker using HEAD saw the storefront as down.
@@ -407,7 +414,7 @@ update path sets only the auth token and clears the headers). This section read 
   mint failure, a ticket naming a non-partner uid) is the 500. Every resume
   answer clears the ticket cookie.
 - **The launch must never replace a member's own session (2026-12-03, ADR-0002
-  decision 10; built on branch `ipl-launch-keeps-member`, NOT deployed).** The
+  decision 10; LIVE since `ssa-landing-00049-gsf`).** The
   launch used to set the partner uid's `__session` on the parent domain, the
   same name, domain and path as a member's Google session, and the
   cross-site launch POST cannot see that session (a SameSite=Lax cookie never
@@ -424,7 +431,13 @@ update path sets only the auth token and clears the headers). This section read 
   deletion must meet the same rules or the browser ignores it
   (`_clear_resume_cookie`; a mutant clearing without Secure failed 12
   tests); (2) the ticket is host-only, so `canonicalize_www` lets `/partner/`
-  through: a launch on www must resume on www; (3) the ticket never goes in
+  through: a launch that reached the hub on www must resume on www. In
+  production none does: the front door's `www-redirect` urlmap rule 301s every
+  www path and method to the apex before the hub (measured 2026-12-03, no hub
+  headers on the 301), so a www launch POST has failed since 2026-08-26 (a
+  browser re-sends a 301'd POST as a GET) and inplayLABS posts to the apex.
+  The exemption matters only if www ever reaches the service directly; (3) the
+  ticket never goes in
   the URL or a log, and Firestore keeps only `partner_resume/{sha256(ticket)}`,
   redeemed by a transaction that reads and deletes it; (4) HEAD on the resume
   route is 405 (`_OWN_METHOD_PREFIXES`), so it never redeems; (5) the
@@ -611,7 +624,7 @@ update path sets only the auth token and clears the headers). This section read 
   check expiry, so the daily sweep (`POST /partner/inplaylabs/sweep`, Cloud
   Scheduler `ipl-entitlement-sweep`) is what actually revokes them. If
   partner members report access that never expires, check the scheduler.
-  Since 2026-12-03 (not deployed) it also prunes lapsed `partner_resume`
+  Since 2026-12-03 (`ssa-landing-00049-gsf`) it also prunes lapsed `partner_resume`
   tickets, and its log line ends `, N resume tickets pruned`.
 - **The sweep accepts only Cloud Scheduler's OIDC token (2026-11-30; LIVE since
   2026-12-01 in `ssa-landing-00048-v4g`, the job moved to OIDC in the same deploy).** `partner.verify_sweep_caller`

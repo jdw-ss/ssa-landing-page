@@ -15,8 +15,8 @@
   session. It 303s through `GET /partner/inplaylabs/resume`, which keeps the
   browser's own SSA session when that session already covers the launched
   sport and sets the partner session otherwise; /signin and /pricing explain
-  the way back (John: "Yes, add the hop", "Apex pages only"). Built on
-  branch `ipl-launch-keeps-member`, NOT deployed.
+  the way back (John: "Yes, add the hop", "Apex pages only"). Deployed
+  2026-12-03 in Cloud Run revision `ssa-landing-00049-gsf` (John: "Yes, deploy it").
 - **Project**: `ssa-landing-page` — the bridge lives ONLY on the apex hub
 - **Driver**: jdw; decisions recorded 2026-08-25
 
@@ -180,8 +180,7 @@ touching six league repos or the Stripe machinery.
 
 10. **A launch keeps the member's own SSA session when it already covers the
     sport, and never replaces it** (2026-12-03, John: "Yes, add the hop" and
-    "Apex pages only"; built on branch `ipl-launch-keeps-member`, NOT
-    deployed).
+    "Apex pages only"; deployed 2026-12-03 in `ssa-landing-00049-gsf`).
 
     *The problem.* The launch set the partner uid's `__session` on the
     parent domain, with the same name, domain and path as a member's own
@@ -218,8 +217,10 @@ touching six league repos or the Stripe machinery.
     Both branches set `ssa_auth=1`, clear the ticket cookie and 303 to the
     tool. Coverage is the league gates' rule (`sport in slugs or "all" in
     slugs`), without their `ADMIN_EMAILS` bypass, which the hub does not
-    have. `canonicalize_www` lets `/partner/` through, so a launch on www
-    resumes on www, where its host-only ticket is. HEAD on the resume route
+    have. `canonicalize_www` lets `/partner/` through, so a launch that
+    reaches the hub on www resumes on www, where its host-only ticket is.
+    In production none does: the front door 301s every www path and method
+    to the apex before the hub (measured 2026-12-03). HEAD on the resume route
     is 405 like every `/partner` route, so it never redeems a ticket.
 
     *Measured* (Chromium, 2026-12-03, a cross-site form POST from a local

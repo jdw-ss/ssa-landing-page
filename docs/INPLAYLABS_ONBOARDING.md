@@ -69,7 +69,7 @@ to negotiate and marked TBD. Architecture on our side: ADR-0002.
 | Token ≤2min, no replay | 300s hard cap + Firestore jti burn (tested) |
 | Tampered iss/aud/sub/tool/exp denied | 12-case rejection suite in `tests/test_partner_launch.py` |
 | Cancellation behavior | 7-day window + daily sweep; webhook slot open |
-| Logout / account switch no reuse | fresh assertion per launch; jti single-use; our cookie scoped per member uid. Since 2026-12-03 (ADR-0002 decision 10, not yet deployed) a launch always replaces another member's partner session on that browser, and keeps the browser's own SSA session only when that session already covers the tool |
+| Logout / account switch no reuse | fresh assertion per launch; jti single-use; our cookie scoped per member uid. Since 2026-12-03 (ADR-0002 decision 10, live in `ssa-landing-00049-gsf`) a launch always replaces another member's partner session on that browser, and keeps the browser's own SSA session only when that session already covers the tool |
 | No tokens/PII in URLs or logs | form POST body; logs carry hashed jti + hashed uid only (a kept member session also logs that member's opaque Firebase uid, never an email). The resume hop's one-time ticket rides a `__Host-` cookie, never a URL, and Firestore stores only its SHA-256 |
 | Test vs prod separation | separate issuer/JWKS/uid-prefix/window; path-separated endpoints |
 | Support + outage ownership | John; incident contact above |
@@ -234,8 +234,8 @@ view, and add `ssa-nba-model` to the `ssa-landing-partner` launch config.
 
 ## Launch keeps a member's own SSA session (2026-12-03) — no change on their side
 
-**Built 2026-12-03 on branch `ipl-launch-keeps-member`, NOT deployed** (John's
-go pending). ADR-0002 decision 10 has the design.
+**LIVE 2026-12-03 in `ssa-landing-00049-gsf`** (John: "Yes, deploy it"). ADR-0002
+decision 10 has the design.
 
 - **Why**: the launch set the partner `__session` on the parent domain,
   replacing any session the browser already held. A member who also has their
@@ -256,7 +256,10 @@ go pending). ADR-0002 decision 10 has the design.
 - **New refusal**: the resume step's one-time ticket lives 120 s and works
   once. Reloading or bookmarking `/partner/inplaylabs/resume` gets the same
   generic 403 as a refused launch; launching again from inplayLABS fixes it.
-- **After the deploy**: empty POSTs to `/launch` and `/launch-test` still 422;
-  `GET /partner/inplaylabs/resume` without a ticket 403s; HEAD there 405s; the
-  next real launch logs `ipl launch ok: …` then one `ipl resume: …` line. A
-  test-lane check runs only together with John.
+- **Checked after the deploy** (2026-12-03): empty POSTs to `/launch` and
+  `/launch-test` still 422; `GET /partner/inplaylabs/resume` without a ticket
+  403s; HEAD there 405s. On www our front door 301s every path to the apex
+  first, a launch POST included, so launches must use the apex URL (as
+  registered). Next signal: the first real launch logs `ipl launch ok: …`
+  then one `ipl resume: …` line. A test-lane check runs only together with
+  John.

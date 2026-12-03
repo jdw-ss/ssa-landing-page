@@ -6,10 +6,11 @@ Write an entry at the end of any non-trivial session (anything that produced com
 
 ---
 
-## 2026-12-03 — inplayLABS launch keeps a member's own session (ADR-0002 decision 10) — built, NOT deployed
+## 2026-12-03 — inplayLABS launch keeps a member's own session (ADR-0002 decision 10) — LIVE `ssa-landing-00049-gsf`
 
 **Agent**: claude-opus-5-5 (side session of the SSA hub chat) | **Branch**: `ipl-launch-keeps-member` (worktree off
-`main` at `dce438c`) | **Commits**: this one | **Deployed**: nothing (waits on John's go)
+`main` at `dce438c`, fast-forwarded into `main` at deploy) | **Commits**: `98b2075`, the deploy record |
+**Deployed**: `ssa-landing-00049-gsf` (2026-12-03, Deploy below)
 
 - **Trigger** (the 12-03 diagnosis): `_partner_launch` set the partner uid's `__session` on the parent domain, the
   same name, domain and path as a member's Google session, so a launch replaced it. The cross-site launch POST
@@ -56,7 +57,37 @@ Write an entry at the end of any non-trivial session (anything that produced com
   Partner view, the connection, gotchas).
 - **Open**: deploy `ssa-landing` (`./deploy.sh`, `golf-data-projects`, us-east1) on John's go. After it: empty POSTs
   still 422, `GET /partner/inplaylabs/resume` without a ticket 403, HEAD there 405, and the next real launch logs an
-  `ipl resume: …` line; a test-lane launch only together with John.
+  `ipl resume: …` line; a test-lane launch only together with John. **Deployed and checked 2026-12-03** (below); the
+  first real launch's `ipl resume` line is still to come.
+
+**Deploy, 2026-12-03** (John: "Yes, deploy it"). `main` fast-forwarded `dce438c` → `98b2075` and pushed; the suite
+on that commit: 323 passed.
+
+- **Deploy**: `./deploy.sh` from the clean main checkout at `98b2075`, 21:59:14-22:00:37Z (14:59-15:00 MT). LIVE
+  `ssa-landing-00049-gsf` at 100%, image `sha256:7814ee9b46a9f0f7b38d27b82bfee5f57f6dac1b710db6690195d0c3f772a5c5`.
+  Env unchanged from `00048-v4g`: the 30 literal values hash identical, the same two Stripe secret refs, `IPL_TOOL_MAP`
+  still the four tools, the same runtime SA; config sanity silent. The sweep job read back OIDC as
+  `ipl-sweep-invoker` with no `x-ipl-sweep-token` header; next run 2026-12-04 09:20Z.
+- **Rollback**: `gcloud run services update-traffic ssa-landing --to-revisions=ssa-landing-00048-v4g=100
+  --region=us-east1 --project=golf-data-projects`. Same env, secret refs and OIDC sweep, so nothing else moves; it
+  brings back the launch that replaces a member's own session.
+- **Smoke** (22:02Z, no launch, no cookie sent): both launch lanes 422 on an empty POST; `GET
+  /partner/inplaylabs/resume` 403 `{"detail":"Launch could not be verified"}` with `Cache-Control: no-store` and the
+  ticket clear `__Host-inplaylabs-resume=""; Max-Age=0; Path=/; SameSite=lax; Secure; HttpOnly`; HEAD there 405
+  `Allow: GET`; `/`, `/pricing`, `/signin`, `/account`, `/help`, `/terms`, `/privacy`, `/api/health`,
+  `/api/billing/catalog`, `/nfl/elomodel/` and `/nba/` 200. Live `/signin`, `/pricing` and `/static/js/account.js` are
+  byte-identical to `main` (md5). Logs on `00049-gsf`: one `ipl resume rejected: no resume ticket cookie` (the probe),
+  no ERROR and no 5xx; 15×200, 1×403, 1×405, 2×422, all page loads or the probes.
+- **Correction, measured**: www never reaches the hub. The front door's `www-redirect` urlmap rule
+  (`infra/apex-frontdoor.sh`) 301s every www path and method to the apex: `GET www/partner/inplaylabs/resume` and an
+  empty `POST www/partner/inplaylabs/launch` both got the load balancer's 301 (no hub headers). So the
+  `canonicalize_www` `/partner/` exemption matters only if www ever reaches the service directly, and a www launch
+  POST has failed since 2026-08-26 (a browser re-sends a 301'd POST as a GET, which `/launch` refuses with 405);
+  inplayLABS posts to the apex. The build bullets above described the app, not production; CLAUDE.md trap (2),
+  ADR-0002 decision 10 and the onboarding doc now say so.
+- **Next signal**: the first real launch logs `ipl launch ok: …` then one `ipl resume: kept member session …` or
+  `ipl resume: partner session set …` line; the 2026-12-04 09:20Z sweep is the first to prune `partner_resume` (its
+  line ends `, N resume tickets pruned`).
 
 ## 2026-12-02 — inplayLABS lists the NBA tool in production
 

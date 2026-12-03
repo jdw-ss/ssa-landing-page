@@ -90,9 +90,14 @@ _APEX_HOST = "sportsbookscienceanalytics.com"
 async def canonicalize_www(request: Request, call_next):
     """www → apex 301 (SEO audit 2026-08-13: www served 200 duplicates of
     every page; crawlers don't run the client-side canonicalize scripts).
-    GET/HEAD only — anything else (the Stripe webhook) passes through."""
+    GET/HEAD only — anything else (the Stripe webhook) passes through. The
+    /partner/ routes pass through too (2026-12-03): the inplayLABS resume GET
+    must stay on the host that took the launch POST, because its ticket
+    rides a host-only __Host- cookie that a redirect to the apex leaves
+    behind. They are endpoints, not pages, so there is nothing to dedupe."""
     host = request.headers.get("host", "").split(":")[0]
-    if host == f"www.{_APEX_HOST}" and request.method in ("GET", "HEAD"):
+    if (host == f"www.{_APEX_HOST}" and request.method in ("GET", "HEAD")
+            and not request.url.path.startswith("/partner/")):
         url = f"https://{_APEX_HOST}{request.url.path}"
         if request.url.query:
             url += f"?{request.url.query}"
@@ -231,9 +236,23 @@ async def exchange_session(
 # ── inplayLABS partner launch (ADR-0002) ────────────────────────────────────
 # An inplayLABS member arrives here via a form POST from the partner's Data
 # Tools page carrying a short-lived signed assertion. We verify, burn the jti,
-# grant a 7-day entitlement to a SYNTHETIC ipl_* uid, mint the standard
-# parent-domain session cookie, and redirect to the league site. Errors are
+# grant a 7-day entitlement to a SYNTHETIC ipl_* uid, then hop through
+# GET /partner/inplaylabs/resume, which either keeps the browser's own SSA
+# session (when it already covers the sport) or mints the partner's
+# parent-domain session cookie, and redirects to the league site. Errors are
 # deliberately generic to the browser; reasons go to logs (their contract).
+#
+# Why the hop (2026-12-03, John; ADR-0002 decision 10): the POST is
+# cross-site, and a SameSite=Lax cookie never rides a cross-site POST, so the
+# launch cannot see a member's own __session. It used to set the partner
+# session regardless, which silently signed a paying member (John's
+# All-Access account) out of their own account for the 7-day window. The
+# 303'd GET is a top-level navigation with a safe method, so it carries both
+# the member's __session and the ticket cookie set on the 303 (both measured
+# in Chromium, 2026-12-03).
+
+RESUME_PATH = "/partner/inplaylabs/resume"
+
 
 def _partner_launch(assertion: str, response_cls, *, test: bool):
     from api import partner
@@ -241,15 +260,6 @@ def _partner_launch(assertion: str, response_cls, *, test: bool):
     lane = partner._lane(test)
     if lane is None:
         raise HTTPException(404, "Not configured")
-    # MUST precede anything that touches firebase_admin — `mint_id_token`
-    # calls create_custom_token, which raises "The default Firebase app does
-    # not exist" if the SDK was never initialized. This init used to sit
-    # BELOW that call: every rejection test passed (they all fail before the
-    # mint) while the happy path 500'd on the very first real launch
-    # (inplayLABS, 2026-08-26). Initialize once, up front, for the whole
-    # sequence.
-    _init_firebase_admin()
-    from firebase_admin import auth as fb_auth
 
     jti = "?"
     try:
@@ -260,47 +270,158 @@ def _partner_launch(assertion: str, response_cls, *, test: bool):
         uid = partner.uid_for_sub(str(claims["sub"]), prefix=lane.uid_prefix)
         partner.grant(uid, tool["slug"], claims["tool_id"],
                       window_days=lane.window_days)
-        id_token = partner.mint_id_token(uid)
-
-        window_seconds = lane.window_days * 24 * 60 * 60
-        cookie_value = fb_auth.create_session_cookie(
-            id_token, expires_in=timedelta(seconds=window_seconds))
+        ticket = partner.issue_resume_ticket(
+            uid, tool_id=claims["tool_id"], slug=tool["slug"], dest=tool["dest"],
+            window_days=lane.window_days, jti=jti)
     except partner.LaunchError as exc:
         # jti + hashed uid only — never the token, never the raw sub.
         logger.warning("ipl launch rejected: %s", exc.reason)
         raise HTTPException(403, "Launch could not be verified") from None
     except Exception:  # noqa: BLE001 — our fault, not the assertion's
-        # Anything not a LaunchError is OUR defect (a missing init, a
-        # Firestore outage, a malformed IPL_TOOL_MAP). Distinguish it from
-        # 403 so the partner can tell "your assertion was fine, we broke"
-        # from "your assertion was refused" without a log round-trip.
+        # Anything not a LaunchError is OUR defect (a Firestore outage, a
+        # malformed IPL_TOOL_MAP). Distinguish it from 403 so the partner can
+        # tell "your assertion was fine, we broke" from "your assertion was
+        # refused" without a log round-trip.
         logger.exception("ipl launch failed internally (jti=%s)", jti)
         raise HTTPException(
             500, "Launch verified but could not be completed") from None
 
-    resp = response_cls(url=tool["dest"], status_code=303)
+    # No session cookie here: the resume GET decides which session the
+    # browser keeps. The ticket rides a __Host- cookie (Secure, Path=/, no
+    # Domain: this host only, and no sibling subdomain can plant one), never
+    # the URL, which request logs keep.
+    resp = response_cls(url=RESUME_PATH, status_code=303)
     resp.set_cookie(
-        key=SESSION_COOKIE_NAME,
-        value=cookie_value,
-        max_age=window_seconds,
-        domain=SESSION_COOKIE_DOMAIN,
+        key=partner.RESUME_COOKIE_NAME,
+        value=ticket,
+        max_age=partner.RESUME_TICKET_SECONDS,
         secure=True,
         httponly=True,
         samesite="lax",
         path="/",
     )
-    # The JS-readable family state cookie: auth.js treats "0" (an explicit
-    # prior sign-out anywhere on .SSA) as a veto on session recovery, which
-    # would leave a freshly-launched member header-signed-out. "1" matches
-    # what auth.js itself writes after a successful sign-in.
+    resp.headers["Cache-Control"] = "no-store"
+    logger.info("ipl launch ok: tool=%s uid=%s jti=%s", claims["tool_id"], uid,
+                hashlib.sha256(jti.encode()).hexdigest()[:16])
+    return resp
+
+
+def _clear_resume_cookie(resp) -> None:
+    # A __Host- cookie is only replaced by a Set-Cookie that meets the prefix
+    # rules itself (Secure, Path=/, no Domain); anything else is ignored.
+    from api import partner
+
+    resp.delete_cookie(key=partner.RESUME_COOKIE_NAME, path="/", secure=True,
+                       httponly=True, samesite="lax")
+
+
+def _resume_refusal(status: int, detail: str) -> JSONResponse:
+    resp = JSONResponse({"detail": detail}, status_code=status,
+                        headers={"Cache-Control": "no-store"})
+    _clear_resume_cookie(resp)
+    return resp
+
+
+def _member_session_covering(session: Optional[str], slug: str) -> Optional[str]:
+    """The uid of the browser's own SSA session when it is a customer session
+    (never a partner one) whose entitlements already hold `slug` or
+    All-Access; None otherwise. Same rule as the league gates' Firestore
+    check (`sport in slugs or "all" in slugs`), without their ADMIN_EMAILS
+    bypass, which this hub does not have. Every failure reads as None, which
+    sets the partner session: the launch must still land the member entitled
+    to the tool they launched."""
+    if not session:
+        return None
+    from firebase_admin import auth as fb_auth
+
+    try:
+        decoded = fb_auth.verify_session_cookie(session, check_revoked=False)
+    except Exception:  # noqa: BLE001 — expired or forged: not a member session
+        return None
+    uid = decoded.get("uid")
+    if not isinstance(uid, str) or not uid or partner_uid.is_partner_uid(uid):
+        # A partner session is always replaced: a different inplayLABS member
+        # on this browser must never inherit the last one's session.
+        return None
+    try:
+        slugs = ent.get_entitlements(uid)["slugs"]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("ipl resume: entitlement read failed for member %s (%s); "
+                       "setting the partner session", uid, type(exc).__name__)
+        return None
+    return uid if (slug in slugs or ent.ALL_SLUG in slugs) else None
+
+
+def _partner_resume(cookies: dict, response_cls):
+    """GET /partner/inplaylabs/resume: redeem the launch's one-time ticket,
+    then keep the member's own session or set the partner one, and redirect
+    to the tool. Refusals are the launch's generic 403; anything after a
+    valid ticket is ours, a 500. Every answer clears the ticket cookie."""
+    from api import partner
+
+    try:
+        ticket = cookies.get(partner.RESUME_COOKIE_NAME)
+        if not ticket:
+            raise partner.LaunchError("no resume ticket cookie")
+        # MUST precede anything that touches firebase_admin (the member
+        # cookie check, then `mint_id_token`'s create_custom_token, which
+        # raises "The default Firebase app does not exist" without it). The
+        # init once sat one line BELOW the mint in the launch route: every
+        # rejection test passed (they fail before the mint) while the happy
+        # path 500'd on inplayLABS's very first real launch (2026-08-26).
+        _init_firebase_admin()
+        pending = partner.redeem_resume_ticket(ticket)
+    except partner.LaunchError as exc:
+        logger.warning("ipl resume rejected: %s", exc.reason)
+        return _resume_refusal(403, "Launch could not be verified")
+    except Exception:  # noqa: BLE001 — our fault
+        logger.exception("ipl resume failed internally")
+        return _resume_refusal(500, "Launch verified but could not be completed")
+
+    uid, tool_id, jti_hash = pending["uid"], pending["tool_id"], pending.get("jti_hash")
+    window_seconds = int(pending["window_days"]) * 24 * 60 * 60
+    resp = response_cls(url=pending["dest"], status_code=303)
+    resp.headers["Cache-Control"] = "no-store"
+
+    member_uid = _member_session_covering(cookies.get(SESSION_COOKIE_NAME),
+                                          pending["slug"])
+    if member_uid is not None:
+        # Nothing partner-side is minted: the member's own __session stays.
+        logger.info("ipl resume: kept member session uid=%s tool=%s "
+                    "(partner uid=%s jti=%s)", member_uid, tool_id, uid, jti_hash)
+    else:
+        from firebase_admin import auth as fb_auth
+
+        try:
+            id_token = partner.mint_id_token(uid)
+            cookie_value = fb_auth.create_session_cookie(
+                id_token, expires_in=timedelta(seconds=window_seconds))
+        except Exception:  # noqa: BLE001 — the ticket was valid: our fault
+            logger.exception("ipl resume failed internally (uid=%s jti=%s)",
+                             uid, jti_hash)
+            return _resume_refusal(500, "Launch verified but could not be completed")
+        resp.set_cookie(
+            key=SESSION_COOKIE_NAME,
+            value=cookie_value,
+            max_age=window_seconds,
+            domain=SESSION_COOKIE_DOMAIN,
+            secure=True,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        logger.info("ipl resume: partner session set uid=%s tool=%s jti=%s",
+                    uid, tool_id, jti_hash)
+    # The JS-readable family state cookie, in both branches: auth.js treats
+    # "0" (an explicit prior sign-out anywhere on .SSA) as a veto on session
+    # recovery, which would leave the member header-signed-out on arrival.
+    # "1" matches what auth.js itself writes after a successful sign-in.
     resp.set_cookie(
         key="ssa_auth", value="1", max_age=window_seconds,
         domain=SESSION_COOKIE_DOMAIN, secure=True, httponly=False,
         samesite="lax", path="/",
     )
-    logger.info("ipl launch ok: tool=%s uid=%s jti=%s", claims["tool_id"],
-                partner.uid_for_sub(str(claims["sub"]), prefix=lane.uid_prefix),
-                hashlib.sha256(str(claims["jti"]).encode()).hexdigest()[:16])
+    _clear_resume_cookie(resp)
     return resp
 
 
@@ -316,6 +437,15 @@ async def inplaylabs_launch_test(assertion: str = Form(...)):
     unless IPL_TEST_* env is configured — absent in prod by default."""
     return await asyncio.to_thread(
         _partner_launch, assertion, RedirectResponse, test=True)
+
+
+@app.get(RESUME_PATH)
+async def inplaylabs_resume(request: Request):
+    """Both lanes' second step (the ticket names its lane's uid and window).
+    GET only: HEAD here is 405 like every /partner route (_OWN_METHOD_PREFIXES),
+    so a HEAD can never redeem a ticket."""
+    return await asyncio.to_thread(
+        _partner_resume, dict(request.cookies), RedirectResponse)
 
 
 @app.post("/partner/inplaylabs/sweep")

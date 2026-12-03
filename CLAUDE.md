@@ -35,6 +35,12 @@ fallback for `show_prices: false`, which production never hits. It is not
 no-JS markup: no-JS visitors get the `<noscript>` ladder with real prices.
 The launch-gate gotcha below covers this.
 
+**Built 2026-12-03, NOT deployed** (branch `ipl-launch-keeps-member`): an
+inplayLABS launch keeps the browser's own member session when it already
+covers the launched sport, through a one-time resume hop, and /signin +
+/pricing explain the way back from a partner session (ADR-0002 decision 10;
+see the resume-hop gotcha). The deploy waits on John's go.
+
 **Since 2026-08-26 this service is also the DEFAULT BACKEND of the apex front
 door** — one global ALB (`34.160.208.32`) fronting the whole family. The hub's
 own public URLs did not move (`/`, `/help`, `/pricing`, `/terms`, `/privacy`,
@@ -68,7 +74,10 @@ applies to the league apps. Architecture of record:
   session completable up to 24h) or a bypass such as a Dashboard-created
   subscription, and the webhook logs a WARNING naming it) and the ADR-0002
   inplayLABS bridge (`api/partner.py`, only synthetic `ipl_*`/`ipltest_*`
-  uids). See the partner-writer gotcha.
+  uids). See the partner-writer gotcha. The bridge also keeps
+  `partner_jti/{sha256(jti)}` (burned assertion ids) and, since 2026-12-03,
+  `partner_resume/{sha256(ticket)}` (one-time launch tickets, 120 s); the
+  daily sweep prunes both.
 - **Billing**: Stripe Checkout + Customer Portal + webhook (`api/billing.py`);
   SKU catalog + slugs + the decided launch price ladder
   (`LAUNCH_PRICE_CENTS`, John 2026-08-08) in `api/entitlements.py`. Two
@@ -127,12 +136,15 @@ cd '/Users/johnwilson/Claude Projects/ssa-landing-page' && \
   python3 -m uvicorn api.app:app --reload --host 127.0.0.1 --port 8085
 ```
 
-**Tests**: `FIREBASE_PROJECT_ID=ssa-auth-71d16 python3.13 -m pytest -q` (296 on
-2026-12-01 after the HEAD and colour-scheme pass; the node-based `tests/js/*` run inside pytest). The value is
-public (`api/app.py` defaults the auth proxy host to it). Without it in the environment,
-`test_partner_launch.py::test_routes_registered_and_fail_closed` fails with a
-500, because the launch route initializes firebase_admin before it verifies
-the assertion; a fresh worktree has no environment to supply it.
+**Tests**: `FIREBASE_PROJECT_ID=ssa-auth-71d16 python3.13 -m pytest -q` (323 on
+2026-12-03 after the resume hop; the node-based `tests/js/*` run inside pytest). The value is
+public (`api/app.py` defaults the auth proxy host to it). Since 2026-12-03 the suite also
+passes without it: the launch route no longer initializes firebase_admin (it used to, and
+`test_routes_registered_and_fail_closed` then 500'd in a fresh worktree). `tests/conftest.py`
+fails any test that constructs a real Firestore client: a socket tripwire cannot see
+Firestore, whose gRPC C core opens its own sockets, and `/api/billing/catalog` swallows a
+Firestore error, so the guard records each attempt and fails the test at teardown. In-memory
+Firestore for the partner tests: `tests/fakes.py`.
 
 **Partner view** (an inplayLABS member's /pricing): the `ssa-landing-partner`
 launch config (port **8087**) adds `DEV_UID=ipl_preview`,
@@ -143,12 +155,16 @@ launch config (port **8087**) adds `DEV_UID=ipl_preview`,
 inplayLABS note, the NFL card "✓ Included through inplayLABS", NCAAF, CFL and
 NBA "Available through inplayLABS", Golf, NHL, the Football Bundle and
 All-Access "Not available with an inplayLABS sign-in", and no foot-notes (purchase copy plus
-an `/account` link). `POST /api/billing/checkout` returns the 403. The
+an `/account` link). Since 2026-12-03 the inplayLABS note ends with a
+"Sign in with Google" link to /signin and what it costs (the inplayLABS session
+ends on that browser until the next launch). `POST /api/billing/checkout` returns the 403. The
 header still shows the dev menu, not the partner chip: the dev-mode
 `auth.js` stub user has an email and no uid. For the same reason /account
 renders in this preview (production redirects an email-less partner session
 to /signin before it does), and its Manage billing button shows the 403
-detail.
+detail, and /signin's inplayLABS note (2026-12-03, shown only to an
+email-less `ipl_`/`ipltest_` user) does not show here; `tests/test_partner_resume.py`
+runs /signin's script in node with a partner user instead.
 
 ## Cloud infrastructure
 
@@ -195,6 +211,10 @@ update path sets only the auth token and clears the headers). This section read 
   window) once inplayLABS lists the staged production row.
   Partner members are synthetic `ipl_*` Firebase uids with time-boxed
   entitlements (`source: inplaylabs`, 7-day window) — see the gotcha.
+  Since 2026-12-03 (branch `ipl-launch-keeps-member`, NOT deployed) a verified
+  launch answers 303 to our own `GET /partner/inplaylabs/resume`, which sets
+  or keeps the session and 303s to the tool (ADR-0002 decision 10). Nothing
+  changes on their side: same URLs, form field and status codes.
   `/sweep` is not theirs: only our own Cloud Scheduler job calls it (see
   Schedules), and since 2026-11-30 it verifies Google's OIDC token, fetching
   Google's OAuth2 certs (`www.googleapis.com/oauth2/v1/certs`) per call.
@@ -366,18 +386,53 @@ update path sets only the auth token and clears the headers). This section read 
   `set({"slugs": [slug]})` (the original) silently revokes the sport the
   member launched five minutes ago. Pinned by
   `tests/test_partner_launch.py::test_second_tool_launch_does_not_revoke_the_first`.
-- **`_init_firebase_admin()` must run BEFORE `partner.mint_id_token()`** in
-  `_partner_launch` — the mint calls `create_custom_token`, which raises "The
-  default Firebase app does not exist" without it. The init used to sit one
-  line below the mint and survived every test, because all 22 partner tests
+- **`_init_firebase_admin()` must run BEFORE anything that touches
+  firebase_admin** — since 2026-12-03 that is `_partner_resume`, where the
+  init precedes the ticket redemption, so it runs before the member-session
+  check and `partner.mint_id_token()` (the launch POST no longer mints). The
+  mint calls `create_custom_token`, which raises "The default Firebase app
+  does not exist" without it. The init used to sit one line below the mint
+  in `_partner_launch` and survived every test, because all 22 partner tests
   exercised `partner.*` helpers directly and every rejection case fails
   BEFORE the mint. inplayLABS' first real launch 500'd on it (2026-08-26).
-  The route now has endpoint-level tests; keep them — a partner bridge whose
-  happy path is never executed is not tested, only rehearsed.
+  The routes have endpoint-level tests, and the test fakes of
+  `create_custom_token` raise if the init has not run; keep them — a partner
+  bridge whose happy path is never executed is not tested, only rehearsed.
 - **Partner launch: 403 means the assertion was refused, 500 means WE broke.**
   `_partner_launch` catches `LaunchError` → 403 and anything else → 500 with a
   logged traceback and the jti. Don't collapse them: a partner debugging a
   valid token against a generic 403 will chase their own signer forever.
+  The resume GET (2026-12-03) keeps the split: a missing, unknown, used or
+  expired ticket is the same generic 403; anything after a valid ticket (a
+  mint failure, a ticket naming a non-partner uid) is the 500. Every resume
+  answer clears the ticket cookie.
+- **The launch must never replace a member's own session (2026-12-03, ADR-0002
+  decision 10; built on branch `ipl-launch-keeps-member`, NOT deployed).** The
+  launch used to set the partner uid's `__session` on the parent domain, the
+  same name, domain and path as a member's Google session, and the
+  cross-site launch POST cannot see that session (a SameSite=Lax cookie never
+  rides a cross-site POST): a production NCAAF launch on 2026-12-02 20:24Z
+  switched John's own All-Access account to the partner identity. Now the
+  POST sets only a one-time ticket and 303s to `GET /partner/inplaylabs/resume`,
+  a same-site top-level GET that does carry the Lax session (measured in
+  Chromium 2026-12-03). `_member_session_covering` keeps a session whose uid
+  is a customer (never a partner) uid and whose entitlements hold the slug or
+  `all` (the league gates' rule, without their `ADMIN_EMAILS` bypass, which
+  the hub lacks); anything else, a failed entitlement read included, sets the
+  partner session. Both branches set `ssa_auth=1`. Traps: (1) the ticket
+  cookie is `__Host-inplaylabs-resume` (Secure, Path=/, no Domain), and a
+  deletion must meet the same rules or the browser ignores it
+  (`_clear_resume_cookie`; a mutant clearing without Secure failed 12
+  tests); (2) the ticket is host-only, so `canonicalize_www` lets `/partner/`
+  through: a launch on www must resume on www; (3) the ticket never goes in
+  the URL or a log, and Firestore keeps only `partner_resume/{sha256(ticket)}`,
+  redeemed by a transaction that reads and deletes it; (4) HEAD on the resume
+  route is 405 (`_OWN_METHOD_PREFIXES`), so it never redeems; (5) the
+  partner grant is still written at launch when the member's session is kept
+  (the partner uid's own doc; the sweep prunes it). The way back from a
+  partner session is on the apex only: /signin's note and /pricing's link
+  (John: "Apex pages only"; the header chip stays inert). Pinned by
+  `tests/test_partner_resume.py` (27 cases).
 - **Bump `TOS_VERSION` (api/entitlements.py) whenever `/terms` changes
   materially** — the session mint stamps the accepted version on
   `customers/{uid}` (best-effort, never blocks sign-in). The clickwrap line
@@ -549,11 +604,15 @@ update path sets only the auth token and clears the headers). This section read 
   a prefix literal anywhere in `api/` outside `partner_uid.py`.
   `static/js/account.js` keeps its own `/^ipl(test)?_/` for the header chip;
   it is vendored byte-identically to every surface and
-  `tests/test_partner_launch.py` pins it.
+  `tests/test_partner_launch.py` pins it. `static/signin.html` carries a third
+  copy for its inplayLABS note (2026-12-03), pinned by
+  `tests/test_partner_resume.py`.
 - Partner entitlements are TIME-BOXED (`expires_at`, 7d): league gates don't
   check expiry, so the daily sweep (`POST /partner/inplaylabs/sweep`, Cloud
   Scheduler `ipl-entitlement-sweep`) is what actually revokes them. If
   partner members report access that never expires, check the scheduler.
+  Since 2026-12-03 (not deployed) it also prunes lapsed `partner_resume`
+  tickets, and its log line ends `, N resume tickets pruned`.
 - **The sweep accepts only Cloud Scheduler's OIDC token (2026-11-30; LIVE since
   2026-12-01 in `ssa-landing-00048-v4g`, the job moved to OIDC in the same deploy).** `partner.verify_sweep_caller`
   takes `Authorization: Bearer <Google-signed ID token>` and checks, through

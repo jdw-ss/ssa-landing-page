@@ -576,11 +576,14 @@ class _Anchors(HTMLParser):
 
 @needs_node
 def test_partner_view_has_no_reachable_account_link():
-    """/account sends an email-less session to /signin, the Google sign-in
-    trap that replaces the partner session. So no /account link may be
+    """/account sends an email-less session to /signin, where a Google
+    sign-in replaces the partner session. So no /account link may be
     reachable on the partner view: not on the cards, and not in the static
     markup (the foot-notes) unless an ancestor is hidden for a partner.
-    Normal visitors keep the foot-notes."""
+    Normal visitors keep the foot-notes. The one way to /signin on the
+    partner view is the inplayLABS note's own link, which says what the
+    switch costs (ADR-0002 decision 10, 2026-12-03; pinned in
+    tests/test_partner_resume.py)."""
     parser = _Anchors()
     parser.feed(PRICING.read_text())
     assert parser.account_links, "scanner found nothing: markup changed?"

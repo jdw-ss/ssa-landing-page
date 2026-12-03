@@ -302,6 +302,12 @@
         }
         .partner-note[hidden] { display: none; }
         .partner-note strong { color: var(--accent); font-weight: 600; }
+        /* The way back to a member's own SSA account (ADR-0002 decision 10,
+           John 2026-12-03). --accent on --accent-wash over --bg measures
+           6.2:1; underlined because --accent is only 2.1:1 against the
+           note's --text, so colour alone can't mark it (WCAG 1.4.1). */
+        .partner-note a { color: var(--accent); text-decoration: underline;
+            text-underline-offset: 2px; }
         /* Per-card slot where the button would be: inert text, not a control
            (no hover, no pointer). --text-dim / --text-muted on --bg-elev. */
         .plan .partner-slot {
@@ -403,6 +409,9 @@
         SSA packages can't be bought, upgraded or managed on an inplayLABS
         sign-in. The SSA models inplayLABS offers, marked “Available through
         inplayLABS” below, are added or changed in your inplayLABS account.
+        Have your own SSA account? <a href="/signin">Sign in with Google</a>
+        to switch this browser to it; that ends the inplayLABS session here
+        until you launch from inplayLABS again.
     </div>
 
     <div class="free-strip">

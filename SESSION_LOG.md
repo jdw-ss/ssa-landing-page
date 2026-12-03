@@ -6,6 +6,58 @@ Write an entry at the end of any non-trivial session (anything that produced com
 
 ---
 
+## 2026-12-03 — inplayLABS launch keeps a member's own session (ADR-0002 decision 10) — built, NOT deployed
+
+**Agent**: claude-opus-5-5 (side session of the SSA hub chat) | **Branch**: `ipl-launch-keeps-member` (worktree off
+`main` at `dce438c`) | **Commits**: this one | **Deployed**: nothing (waits on John's go)
+
+- **Trigger** (the 12-03 diagnosis): `_partner_launch` set the partner uid's `__session` on the parent domain, the
+  same name, domain and path as a member's Google session, so a launch replaced it. The cross-site launch POST
+  cannot see a SameSite=Lax session. John's All-Access account was switched to the partner identity by the
+  production NCAAF launch at 2026-12-02 20:24Z; every page then showed the inert "inplayLABS Member" chip.
+- **John's rulings** (options put to him with a recommendation): A, "Yes, add the hop (Recommended)"; B, "Apex pages
+  only (Recommended)". The fleet-wide chip menu (C's half) was not taken.
+- **Built (A)**: the launch POST verifies, burns the jti, grants, then issues a one-time ticket
+  (`partner.issue_resume_ticket`: 32 random bytes in a `__Host-inplaylabs-resume` cookie, 120 s; Firestore
+  `partner_resume/{sha256(ticket)}`) and 303s to `GET /partner/inplaylabs/resume`, setting no session. The GET inits
+  Firebase, redeems the ticket in a read-and-delete transaction, keeps the browser's own session when it is a
+  customer uid whose entitlements hold the slug or `all` (`_member_session_covering`), mints the partner session
+  otherwise, sets `ssa_auth=1` either way, clears the ticket and 303s to the tool. `canonicalize_www` lets
+  `/partner/` through (the ticket is host-only); HEAD on the route stays 405. The sweep prunes lapsed tickets
+  (`resume_pruned`, and the log line gains `, N resume tickets pruned`).
+- **Built (B)**: /signin shows a note above the Google button for an email-less `ipl_`/`ipltest_` user (switching
+  ends the inplayLABS session on this browser; a launch brings it back); /pricing's partner note links to /signin
+  with the same cost sentence (underlined: the accent is 2.1:1 against the body text). Contrast: /signin note text
+  11.38:1, its accent 5.42:1, /pricing link 6.19:1. The header chip stays inert; no vendored file changed.
+- **Measured** (Chromium, scratch probe, a cross-site form POST): the POST carried no cookie; the 303'd GET carried
+  the member's Lax and Secure cookies plus the Lax ticket set on the 303; the clears on its answer took.
+- **Preview** (real browser, the worktree app with Firebase, Firestore and the partner JWKS faked, a stand-in
+  partner on another site): an All-Access member launching NFL kept their own session (`ipl resume: kept member
+  session`); an NBA-only member got the partner session; /pricing then showed the chip and the linked note, and
+  /signin the note above "Continue with Google" (clean at 375 px); a member on /signin saw no note. No console
+  errors.
+- **Tests**: 323 pass (was 296 on 12-01), with or without `FIREBASE_PROJECT_ID`. New `tests/test_partner_resume.py`
+  (27 cases, signed ES256 fixtures, socket and `requests` tripwires), `tests/fakes.py` (in-memory Firestore),
+  `tests/js/signin_state.js` (runs /signin's script in node), `tests/conftest.py` (fails any test that builds a real
+  Firestore client: gRPC bypasses socket tripwires, and the catalog route swallows the error). The first run of the
+  guard caught the two old launch tests reaching real Firestore through the new ticket write; they now drive both
+  steps on the fake. Mutants in scratch copies, all caught: main's `app.py` (24 failures), never keep the member
+  (3), a partner session counted as a member (1), a reusable ticket (4), no expiry check (1), a clear without
+  Secure (12), init after redeem (1), a www bounce (1).
+- **Guards**: `vendored-parity-check.sh`, `header-drift-check.sh --root ssa-landing-page=<worktree>` (37 pages),
+  `sso-signer-check.sh`, `token-drift-check.sh --root` and `contrast-check.sh` all PASS.
+- **Residuals** (in the ADR): Chromium only; a member whose plan lacks the sport is still switched (by design);
+  no `ADMIN_EMAILS` bypass at the hub (John holds `all`); the partner grant is still written when the member is
+  kept; a refused resume shows bare JSON; inplayLABS sees a 303 to `/resume`, not to the tool.
+- **Changed**: `api/app.py`, `api/partner.py`, `api/partner_uid.py` (docstring), `static/signin.html`,
+  `static/pricing.html`, the tests above, `tests/test_partner_launch.py`, `tests/test_partner_billing_guard.py`
+  (docstring), ADR-0002 (decision 10, decision 6 and Status amendments, the Open-items note),
+  `docs/INPLAYLABS_ONBOARDING.md` (two go-live rows, a closing section), CLAUDE.md (snapshot, data layer, tests,
+  Partner view, the connection, gotchas).
+- **Open**: deploy `ssa-landing` (`./deploy.sh`, `golf-data-projects`, us-east1) on John's go. After it: empty POSTs
+  still 422, `GET /partner/inplaylabs/resume` without a ticket 403, HEAD there 405, and the next real launch logs an
+  `ipl resume: …` line; a test-lane launch only together with John.
+
 ## 2026-12-02 — inplayLABS lists the NBA tool in production
 
 **Agent**: claude-opus-5-5 | **Branch**: `main` | **Commits**: `aa2fb63` (the 11-27 entry's `00045-pnh` traffic

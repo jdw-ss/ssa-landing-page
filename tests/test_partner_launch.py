@@ -374,6 +374,12 @@ def launch_client(monkeypatch, keypair):
     monkeypatch.setattr(partner_mod, "grant",
                         lambda uid, slug, tool_id, window_days: calls.__setitem__(
                             "granted", (uid, slug, window_days)))
+    # The resume tickets (2026-12-03) run for real against an in-memory
+    # store; tests/conftest.py fails any test that builds a real client.
+    from tests.fakes import FakeFirestore
+    store = FakeFirestore()
+    monkeypatch.setattr(partner_mod.ent, "_firestore", lambda: store)
+    monkeypatch.setattr(partner_mod.firestore, "transactional", lambda f: f)
 
     class _Resp:
         status_code = 200
@@ -390,19 +396,31 @@ def launch_client(monkeypatch, keypair):
 
 
 def test_launch_endpoint_happy_path(launch_client, keypair):
-    """The whole route: verify → burn → grant → mint → cookie → 303."""
+    """The whole route, both steps since 2026-12-03: verify → burn → grant →
+    ticket → 303 to the resume GET, then resume → mint → cookie → 303 to the
+    tool. Every branch of the resume step is in tests/test_partner_resume.py."""
     client, calls = launch_client
     priv, _ = keypair
     r = client.post("/partner/inplaylabs/launch",
                     data={"assertion": make_assertion(priv)})
     assert r.status_code == 303, r.text
-    assert r.headers["location"].startswith("https://")
-    assert calls["init"] >= 1, "Firebase must be initialized before the mint"
-    assert calls["custom_token"] == 1
+    assert r.headers["location"] == "/partner/inplaylabs/resume"
     assert calls["burned"] is not None, "jti must be burned"
     uid, slug, _ = calls["granted"]
     assert uid.startswith("ipl_") and slug == "nfl"
-    assert "__session" in r.headers.get("set-cookie", "")
+    launch_cookies = r.headers.get("set-cookie", "")
+    assert "__Host-inplaylabs-resume=" in launch_cookies
+    assert "__session" not in launch_cookies, "the launch itself sets no session"
+    assert calls["custom_token"] == 0, "nothing is minted before the resume step"
+
+    ticket = launch_cookies.split("__Host-inplaylabs-resume=", 1)[1].split(";", 1)[0]
+    r = client.get("/partner/inplaylabs/resume",
+                   headers={"cookie": f"__Host-inplaylabs-resume={ticket}"})
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == "https://sportsbookscienceanalytics.com/nfl/elomodel/"
+    assert calls["init"] >= 1, "Firebase must be initialized before the mint"
+    assert calls["custom_token"] == 1
+    assert "__session=session-cookie-value" in r.headers.get("set-cookie", "")
 
 
 def test_launch_endpoint_rejects_bad_assertion_with_403(launch_client):
@@ -414,16 +432,32 @@ def test_launch_endpoint_rejects_bad_assertion_with_403(launch_client):
 
 def test_internal_failure_is_500_not_403(launch_client, keypair, monkeypatch):
     """A verified assertion that then hits OUR defect must not masquerade as
-    a rejection — the partner would chase a valid token forever."""
+    a rejection — the partner would chase a valid token forever. That holds
+    at both steps: the launch's ticket write, and the resume step's mint."""
     client, _ = launch_client
     priv, _ = keypair
     import api.partner as partner_mod
-    monkeypatch.setattr(partner_mod, "mint_id_token",
-                        lambda uid: (_ for _ in ()).throw(RuntimeError("boom")))
-    r = client.post("/partner/inplaylabs/launch",
-                    data={"assertion": make_assertion(priv)})
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    with monkeypatch.context() as m:
+        m.setattr(partner_mod, "issue_resume_ticket", boom)
+        r = client.post("/partner/inplaylabs/launch",
+                        data={"assertion": make_assertion(priv)})
     assert r.status_code == 500
     assert "boom" not in r.text, "internal detail must not reach the partner"
+
+    monkeypatch.setattr(partner_mod, "mint_id_token", boom)
+    r = client.post("/partner/inplaylabs/launch",
+                    data={"assertion": make_assertion(priv)})
+    assert r.status_code == 303
+    ticket = r.headers["set-cookie"].split("__Host-inplaylabs-resume=", 1)[1].split(";", 1)[0]
+    r = client.get("/partner/inplaylabs/resume",
+                   headers={"cookie": f"__Host-inplaylabs-resume={ticket}"})
+    assert r.status_code == 500
+    assert "boom" not in r.text
+    assert r.json()["detail"] == "Launch verified but could not be completed"
 
 
 # ── Multi-tool members: launches must accumulate, not clobber ───────────────

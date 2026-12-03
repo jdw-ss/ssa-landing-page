@@ -21,6 +21,8 @@ alphanumeric with no underscore, so no customer uid carries either prefix.
 static/js/account.js keeps its own ``/^ipl(test)?_/`` copy for the header
 chip. It is vendored byte-identically to every SSA surface and cannot import
 this, so tests/test_partner_launch.py pins it to these constants.
+static/signin.html carries a third copy for its inplayLABS note (2026-12-03),
+pinned the same way by tests/test_partner_resume.py.
 """
 
 from __future__ import annotations

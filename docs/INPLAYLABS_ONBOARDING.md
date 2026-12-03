@@ -69,8 +69,8 @@ to negotiate and marked TBD. Architecture on our side: ADR-0002.
 | Token ≤2min, no replay | 300s hard cap + Firestore jti burn (tested) |
 | Tampered iss/aud/sub/tool/exp denied | 12-case rejection suite in `tests/test_partner_launch.py` |
 | Cancellation behavior | 7-day window + daily sweep; webhook slot open |
-| Logout / account switch no reuse | fresh assertion per launch; jti single-use; our cookie scoped per member uid |
-| No tokens/PII in URLs or logs | form POST body; logs carry hashed jti + hashed uid only |
+| Logout / account switch no reuse | fresh assertion per launch; jti single-use; our cookie scoped per member uid. Since 2026-12-03 (ADR-0002 decision 10, not yet deployed) a launch always replaces another member's partner session on that browser, and keeps the browser's own SSA session only when that session already covers the tool |
+| No tokens/PII in URLs or logs | form POST body; logs carry hashed jti + hashed uid only (a kept member session also logs that member's opaque Firebase uid, never an email). The resume hop's one-time ticket rides a `__Host-` cookie, never a URL, and Firestore stores only its SHA-256 |
 | Test vs prod separation | separate issuer/JWKS/uid-prefix/window; path-separated endpoints |
 | Support + outage ownership | John; incident contact above |
 
@@ -229,3 +229,34 @@ the same pass: add `ssa-nba-model` to `tests/test_partner_billing_guard.py`'s
 `TOOL_MAP` / `IPL_SKUS` and move "NBA Package" from its not-available list to
 available, update this doc (drop PENDING) and the hub `CLAUDE.md` Partner
 view, and add `ssa-nba-model` to the `ssa-landing-partner` launch config.
+
+---
+
+## Launch keeps a member's own SSA session (2026-12-03) — no change on their side
+
+**Built 2026-12-03 on branch `ipl-launch-keeps-member`, NOT deployed** (John's
+go pending). ADR-0002 decision 10 has the design.
+
+- **Why**: the launch set the partner `__session` on the parent domain,
+  replacing any session the browser already held. A member who also has their
+  own SSA account was signed out of it for the 7-day window: John's All-Access
+  account, by the production NCAAF launch at 2026-12-02 20:24Z.
+- **What changes for them**: nothing to send or reconfigure. Same launch URLs,
+  same form field, same status codes (303 on success, 403 refused, 500 ours).
+  A verified launch now answers 303 to our own `/partner/inplaylabs/resume`,
+  which keeps or sets the session and 303s to the tool; the browser follows
+  both. Only a QA tool that inspects the first `Location` header sees the
+  difference.
+- **What a member sees**: signed in to their own SSA account that covers the
+  tool, they stay in it. Otherwise (signed out, a plan without that sport,
+  another member's partner session) they get the partner session, as before.
+  On a partner session, /signin and the /pricing note explain how to switch
+  to their own account and what it costs (the inplayLABS session ends on that
+  browser until the next launch).
+- **New refusal**: the resume step's one-time ticket lives 120 s and works
+  once. Reloading or bookmarking `/partner/inplaylabs/resume` gets the same
+  generic 403 as a refused launch; launching again from inplayLABS fixes it.
+- **After the deploy**: empty POSTs to `/launch` and `/launch-test` still 422;
+  `GET /partner/inplaylabs/resume` without a ticket 403s; HEAD there 405s; the
+  next real launch logs `ipl launch ok: …` then one `ipl resume: …` line. A
+  test-lane check runs only together with John.

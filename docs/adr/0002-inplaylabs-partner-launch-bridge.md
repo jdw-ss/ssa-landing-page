@@ -11,6 +11,12 @@
   decision 4's amendment (built on branch `backlog-2026-11-30`; deployed
   2026-12-01 in Cloud Run revision `ssa-landing-00048-v4g`, which moved the
   scheduler job to OIDC in the same run).
+  **[Amended 2026-12-03]** Decision 10: the launch no longer sets the
+  session. It 303s through `GET /partner/inplaylabs/resume`, which keeps the
+  browser's own SSA session when that session already covers the launched
+  sport and sets the partner session otherwise; /signin and /pricing explain
+  the way back (John: "Yes, add the hop", "Apex pages only"). Built on
+  branch `ipl-launch-keeps-member`, NOT deployed.
 - **Project**: `ssa-landing-page` — the bridge lives ONLY on the apex hub
 - **Driver**: jdw; decisions recorded 2026-08-25
 
@@ -147,6 +153,11 @@ touching six league repos or the Stripe machinery.
    family-wide sign-out on this browser) as a veto on session recovery,
    which would otherwise leave a freshly launched member header-signed-out.
 
+   > **[Amended 2026-12-03]** The mint and `ssa_auth=1` moved from the launch
+   > POST to the resume GET (decision 10). The GET skips the mint when the
+   > browser's own member session already covers the sport, and sets
+   > `ssa_auth=1` either way.
+
 7. **No league-repo changes.** Rejected alternative: expiry enforcement in
    the six vendored `entitlements.py` gates. The sweep achieves the same
    revocation bound with zero synced-file burden.
@@ -167,6 +178,87 @@ touching six league repos or the Stripe machinery.
    by an unrelated launch. The sweep prunes lapsed SLUGS and deletes the
    document only once nothing is left running.
 
+10. **A launch keeps the member's own SSA session when it already covers the
+    sport, and never replaces it** (2026-12-03, John: "Yes, add the hop" and
+    "Apex pages only"; built on branch `ipl-launch-keeps-member`, NOT
+    deployed).
+
+    *The problem.* The launch set the partner uid's `__session` on the
+    parent domain, with the same name, domain and path as a member's own
+    Google session, so it replaced that session. The launch is a cross-site
+    form POST from inplayLABS' Data Tools page, and a SameSite=Lax cookie
+    never rides a cross-site POST, so the launch could not even see the
+    member's session. A paying member who also bought the tool on inplayLABS
+    was silently switched to the partner uid for the 7-day window. John's
+    own All-Access account was switched by the production NCAAF launch at
+    2026-12-02 20:24Z. Every page's `auth.js` then exchanged the partner
+    cookie, and the header showed the inert "inplayLABS Member" chip, with
+    no way back but a Google sign-in nothing pointed to.
+
+    *The hop.* `POST /launch` (and `/launch-test`) still verifies the
+    assertion, burns the jti and writes the grant. It then issues a one-time
+    resume ticket and answers 303 to `/partner/inplaylabs/resume`, setting
+    no session. The ticket is 32 random bytes in a
+    `__Host-inplaylabs-resume` cookie (Secure, HttpOnly, SameSite=Lax,
+    Path=/, no Domain, 120 s); the URL carries nothing. Firestore keeps
+    `partner_resume/{sha256(ticket)}` with the partner uid, tool, slug,
+    dest, window, a hash of the jti and an `expire_at` 120 s out; the sweep
+    prunes lapsed ones. `GET /resume` redeems the ticket in a transaction
+    that reads and deletes it, so it works once; a missing, unknown, used
+    or expired ticket gets the launch's generic 403. Then:
+    - if the browser's `__session` verifies as a customer uid (never a
+      partner uid) whose `entitlements` hold the launched slug or `all`,
+      it keeps that session and mints nothing (`ipl resume: kept member
+      session uid=…`);
+    - otherwise (no session, an expired or forged one, a member whose plan
+      lacks the sport, another partner's session, or a failed entitlement
+      read) it mints the partner session as before (`ipl resume: partner
+      session set uid=…`).
+
+    Both branches set `ssa_auth=1`, clear the ticket cookie and 303 to the
+    tool. Coverage is the league gates' rule (`sport in slugs or "all" in
+    slugs`), without their `ADMIN_EMAILS` bypass, which the hub does not
+    have. `canonicalize_www` lets `/partner/` through, so a launch on www
+    resumes on www, where its host-only ticket is. HEAD on the resume route
+    is 405 like every `/partner` route, so it never redeems a ticket.
+
+    *Measured* (Chromium, 2026-12-03, a cross-site form POST from a local
+    stand-in): the POST carried no cookie; the 303'd GET carried the
+    member's cookies and the Lax ticket set on the 303; the clears on the
+    GET's answer took. A real-browser preview of the worktree app (Firebase,
+    Firestore and the partner JWKS faked) kept an All-Access member's
+    session on an NFL launch and set the partner session for an NBA-only
+    member.
+
+    *The way back* (apex pages only). For a browser on a partner session,
+    /signin shows a note above the Google button: continuing switches the
+    browser to the member's own SSA account and ends the inplayLABS session
+    there, and a launch from inplayLABS brings it back. /pricing's partner
+    note links to /signin with the same cost. The header chip stays inert,
+    and no league repo changes.
+
+    *Rejected*: a chip menu with a sign-in item across the fleet (nine repos
+    redeploy the vendored `account.js`, and a one-click Google sign-in on
+    every page reopens the trap the inert chip closed); a stateless pending
+    cookie carrying the minted 7-day session (a bearer credential for the
+    whole window that nothing can revoke, where the ticket is one-use and
+    lives 120 s); the ticket in the resume URL (request logs and browser
+    history keep URLs); reading the member's session on the POST (Lax
+    cookies never ride it).
+
+    *Residuals*: only Chromium was measured (Safari and Firefox follow the
+    same Lax rule). A member whose plan lacks the launched sport is still
+    switched to the partner session, by design: the launch must land them
+    entitled to the tool, and the notes are their way back. The hub does
+    not see the league `ADMIN_EMAILS` bypass (John's entitlements hold
+    `all`, so he is kept). The partner grant is still written at launch
+    when the member's session is kept; it is the partner uid's own doc,
+    used by any browser that launches without a member session, and the
+    sweep prunes it. A refused resume shows the bare JSON detail, like a
+    refused launch. inplayLABS now sees a 303 to `/partner/inplaylabs/resume`
+    rather than to the tool; the status codes are unchanged and they need
+    no change. Pinned by `tests/test_partner_resume.py`.
+
 ## Open items
 
 - **ToS**: partner members never click SSA's clickwrap; their contract is
@@ -182,6 +274,10 @@ touching six league repos or the Stripe machinery.
   Google-authed a partner member into a fresh entitlement-less account,
   replacing their partner session. Synced to all 8 vendored copies;
   prefix consistency pinned by `tests/test_partner_launch.py`.
+  **[Amended 2026-12-03]** The chip stays inert. The reverse trap, a launch
+  replacing a member's own session, is decision 10; the way back from a
+  partner session is explained on /signin and /pricing only (John: "Apex
+  pages only").
 
 ## Rejected
 

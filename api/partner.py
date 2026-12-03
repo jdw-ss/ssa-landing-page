@@ -49,6 +49,17 @@ Load-bearing design facts (full rationale in docs/adr/0002):
   transaction and is rejected. Docs carry ``expire_at`` and are pruned by
   the sweep.
 
+- RESUME HOP (2026-12-03, John). The launch no longer sets ``__session``
+  itself: it issues a single-use ticket (:func:`issue_resume_ticket`, a
+  2-minute ``partner_resume`` doc keyed by the ticket's hash) and 303s to
+  ``GET /partner/inplaylabs/resume``, which redeems it
+  (:func:`redeem_resume_ticket`). The launch POST is cross-site, and a
+  SameSite=Lax cookie never rides a cross-site POST, so only that same-site
+  GET can see a member's own SSA session. api/app.py keeps that session when
+  it already covers the launched sport, and sets the partner session
+  otherwise. Until then every launch replaced whatever session the browser
+  held, a paying member's own included.
+
 Configuration (env; ``./deploy.sh`` sets the two sweep keys itself, the
 others are set by hand, see ``./deploy.sh bootstrap``):
 
@@ -73,6 +84,7 @@ import hashlib
 import json
 import logging
 import os
+import secrets
 from dataclasses import dataclass
 from typing import Optional
 
@@ -270,6 +282,90 @@ def consume_jti(jti: str, exp_epoch: int, db=None) -> None:
     _burn(db.transaction())
 
 
+# ── Resume ticket (2026-12-03): the launch's same-site hop ──────────────────
+#
+# The browser carries the ticket in a host-only __Host- cookie set on the
+# launch's 303, never in a URL (request logs keep URLs). The ticket names
+# the pending partner session; nothing is minted until the resume GET has
+# decided, so when the member's own session wins no partner credential
+# exists at all. Single use: the redeeming transaction deletes the doc, and
+# a doc that outlives its 2 minutes is refused and pruned by the sweep.
+
+RESUME_COOKIE_NAME = "__Host-inplaylabs-resume"
+RESUME_TICKET_SECONDS = 120
+_RESUME_COLLECTION = "partner_resume"
+# token_urlsafe(32) is 43 characters; anything far longer is not ours.
+_MAX_TICKET_LENGTH = 128
+
+
+def _ticket_doc_id(ticket: str) -> str:
+    return hashlib.sha256(ticket.encode()).hexdigest()
+
+
+def issue_resume_ticket(uid: str, *, tool_id: str, slug: str, dest: str,
+                        window_days: int, jti: str, db=None) -> str:
+    """Record a verified launch's pending partner session and return a fresh
+    single-use ticket for the browser's resume cookie. Firestore keeps only
+    sha256(ticket), so the collection alone redeems nothing. `dest` comes
+    from IPL_TOOL_MAP (our config), never from the request.
+
+    Partner uids only: a ticket mints a session for its uid, and this path
+    must never mint one for a customer. A non-partner uid here is our
+    defect, not a refused assertion, so it raises ValueError (the launch's
+    500), not LaunchError (its 403)."""
+    if not partner_uid.is_partner_uid(uid):
+        raise ValueError(f"resume ticket refused for non-partner uid {uid!r}")
+    db = db or ent._firestore()
+    ticket = secrets.token_urlsafe(32)
+    now = dt.datetime.now(dt.timezone.utc)
+    db.collection(_RESUME_COLLECTION).document(_ticket_doc_id(ticket)).create({
+        "uid": uid,
+        "tool_id": tool_id,
+        "slug": slug,
+        "dest": dest,
+        "window_days": window_days,
+        "jti_hash": hashlib.sha256(jti.encode()).hexdigest()[:16],
+        "created_at": now,
+        "expire_at": now + dt.timedelta(seconds=RESUME_TICKET_SECONDS),
+    })
+    return ticket
+
+
+def redeem_resume_ticket(ticket: Optional[str], db=None) -> dict:
+    """Consume a resume ticket and return its pending launch (uid, tool_id,
+    slug, dest, window_days, jti_hash). The first redemption wins: the same
+    transaction that reads the doc deletes it.
+
+    Raises LaunchError, with a log-only reason, for no ticket, a malformed or
+    unknown one, one already used, and one past its expire_at (consumed
+    anyway). A doc naming a non-partner uid raises ValueError: only
+    issue_resume_ticket writes these docs and it refuses such a uid, so that
+    is corruption or a defect, never something to mint a session for."""
+    if not ticket:
+        raise LaunchError("no resume ticket cookie")
+    if len(ticket) > _MAX_TICKET_LENGTH:
+        raise LaunchError("resume ticket malformed")
+    db = db or ent._firestore()
+    doc_id = _ticket_doc_id(ticket)
+    ref = db.collection(_RESUME_COLLECTION).document(doc_id)
+
+    @firestore.transactional
+    def _take(txn):
+        snap = ref.get(transaction=txn)
+        if not snap.exists:
+            raise LaunchError(f"resume ticket unknown or already used: {doc_id[:16]}")
+        txn.delete(ref)
+        return snap.to_dict() or {}
+
+    data = _take(db.transaction())
+    expire_at = data.get("expire_at")
+    if expire_at is None or expire_at <= dt.datetime.now(dt.timezone.utc):
+        raise LaunchError(f"resume ticket expired: {doc_id[:16]}")
+    if not partner_uid.is_partner_uid(data.get("uid")):
+        raise ValueError(f"resume ticket {doc_id[:16]} names a non-partner uid")
+    return data
+
+
 # ── Identity + entitlement ───────────────────────────────────────────────────
 
 def uid_for_sub(sub: str, *, prefix: str = UID_PREFIX) -> str:
@@ -382,10 +478,21 @@ def sweep(db=None) -> dict:
     for snap in db.collection(_JTI_COLLECTION).where("expire_at", "<", now).stream():
         snap.reference.delete()
         jti_removed += 1
+    # Resume tickets a browser never redeemed (2026-12-03). The expiry is
+    # re-checked here so a live ticket is never deleted mid-launch, whatever
+    # the query returned.
+    resume_removed = 0
+    for snap in db.collection(_RESUME_COLLECTION).where("expire_at", "<", now).stream():
+        expire_at = (snap.to_dict() or {}).get("expire_at")
+        if expire_at is not None and expire_at >= now:
+            continue
+        snap.reference.delete()
+        resume_removed += 1
     logger.info("ipl sweep: %d entitlements pruned, %d lapsed slugs dropped, "
-                "%d jti pruned", removed, pruned_slugs, jti_removed)
+                "%d jti pruned, %d resume tickets pruned",
+                removed, pruned_slugs, jti_removed, resume_removed)
     return {"entitlements_pruned": removed, "slugs_pruned": pruned_slugs,
-            "jti_pruned": jti_removed}
+            "jti_pruned": jti_removed, "resume_pruned": resume_removed}
 
 
 # ── Sweep caller: Cloud Scheduler OIDC (2026-11-30) ─────────────────────────
